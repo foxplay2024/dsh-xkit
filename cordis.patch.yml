@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-xkit
+      name: dsh-xkit
+      config: {}

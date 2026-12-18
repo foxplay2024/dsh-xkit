@@ -1,0 +1,35 @@
+{
+  "description": "DSH 插件：免登录读 X 帖子/评论/账号/搜索/榜单（muse-xkit + uv 自动装 Python）",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "lib",
+    "python/pyproject.toml",
+    "python/LICENSE",
+    "python/NOTICE",
+    "python/scripts/xkit.py",
+    "skills"
+  ],
+  "name": "dsh-xkit",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  },
+  "private": true,
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

@@ -1,0 +1,11 @@
+dsh-xkit 打包的 Python 代码来自 muse-xkit v2.9.1
+（https://github.com/Jonnyhlkw/muse-xkit，MIT License，
+版权与许可全文见同目录 LICENSE）。
+
+本地补丁（相对上游 scripts/xkit.py）：
+1. grok_authed() 增加 XKIT_GROK=0 开关：恒定禁用 Grok CLI 通道
+   （不探登录态、不花用户订阅池）。dsh-xkit 运行时恒定设置
+   XKIT_GROK=0；单独运行脚本时默认行为与上游一致。
+2. 模块文档字符串补 XKIT_GROK 环境变量说明。
+
+除此之外未改上游逻辑。升级上游版本时需重放以上补丁并更新本文件。

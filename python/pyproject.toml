@@ -1,0 +1,10 @@
+[project]
+name = "dsh-xkit-runtime"
+version = "0.1.0"
+description = "dsh-xkit Python runtime (muse-xkit, zero dependencies)"
+requires-python = "==3.12.*"
+dependencies = []
+
+# 不打包成包：xkit.py 以脚本形式直接运行，uv sync 只负责建 venv。
+[tool.uv]
+package = false

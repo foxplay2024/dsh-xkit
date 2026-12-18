@@ -1,0 +1,120 @@
+# dsh-xkit
+
+DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、关键词搜索、趋势热榜。
+不用 X 账号、不用 cookie、不用 API key，不花订阅池。
+
+底层复用 [muse-xkit](https://github.com/Jonnyhlkw/muse-xkit) v2.9.1（MIT），
+用 [uv](https://docs.astral.sh/uv/) 管 Python 3.12。支持 macOS / Linux（arm64 与 x64）。
+
+## 安装
+
+在 DSH 插件管理里选本地 `dsh-xkit-0.1.0.tgz`，或命令行：
+
+```sh
+dsh plugin --profile <profile名> add ./dsh-xkit-0.1.0.tgz
+```
+
+装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
+**不需要预先装 uv 或 Python**，见下一节。
+
+## 首次调用自动装 uv（国内/国外自动选源）
+
+第一次调用任何 xkit 工具时，插件会自己准备运行时：
+
+1. **先查已有 uv**：插件配置路径 → 插件自管目录 → PATH → `~/.local/bin`
+   → `~/.cargo/bin` → Homebrew。找到版本够新（≥0.11）的直接用，
+   **不下载、不覆盖、不改你的 shell 配置**。
+2. **没有才下载**：先查出口 IP 的国家（只取国家码，见「隐私」），
+   - 国内出口：中科大镜像 → 清华 PyPI → 阿里云 PyPI → 中科大 PyPI → 官方源；
+   - 国外出口：官方源 → GitHub → PyPI → 国内镜像兜底；
+   - 判断失败：多源顺序试错。
+   某个源太慢、失败或校验不过，自动换下一个。
+3. 下载的是**固定版本 uv 0.14.0** 的压缩包，插件内嵌 SHA256 校验，
+   校验不过直接弃用换源。**绝不执行任何 installer 脚本**
+   （没有 `curl | sh`）。uv 装进插件数据目录，用绝对路径调用。
+4. Python 3.12 优先用系统已有的；没有则由 uv 下载（国内走 npmmirror /
+   中科大镜像，失败自动换源），venv 建在插件数据目录。
+   之后每次调用直接用 venv，不联网装环境。
+
+首次安装一般几十秒到几分钟（看网速），之后调用是秒级。
+
+## 工具一览
+
+| 工具 | 干什么 |
+|---|---|
+| `xkit_status` | 通道健康矩阵 + 运行时状态 |
+| `xkit_read` / `xkit_comments` / `xkit_thread` | 读帖子 / 评论 / 整串 |
+| `xkit_scrape` / `xkit_user` / `xkit_follow_list` | 扒账号帖子 / 资料 / 粉丝关注 |
+| `xkit_search` / `xkit_search_users` | 搜帖子 / 搜账号 |
+| `xkit_batch` | 批量读帖（链接数组） |
+| `xkit_media` | 帖子/账号的图片视频链接（下载需配置开启） |
+| `xkit_trends` / `xkit_hot` / `xkit_watch` | X 趋势 / 中文热榜 / 关键词涨速 |
+
+返回统一信封 `{ok, command, channel, elapsedMs, truncated, data, text,
+warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
+`channels_down` 免费通道当前拿不到（稍后重试，不等于内容不存在）、
+`busy` 队列忙、`timeout` 超时、`env_missing` 运行时安装问题。
+
+## 配置
+
+插件 `config`（cordis.patch.yml 里改，全部可选）：
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| `uvPath` | 空 | 指定已有 uv 的绝对路径（配了就以它为准） |
+| `downloadRegion` | `auto` | `auto` 按出口 IP 判 / `cn` 强制国内源 / `global` 强制国外源 |
+| `allowDownload` | `true` | false 时没有 uv 直接报错，不自动下载 |
+| `searchDirect` | `allow` | `forbid` 时无 Tor 不许直连搜索服务（更隐私，成功率可能降） |
+| `allowMediaDownload` | `false` | 允许 `xkit_media` 下载到数据目录 `downloads/`（配额 20 文件/200MB） |
+| `rsshubUrl` | 空 | 自建 RSSHub 地址（scrape 兜底通道） |
+| `searxngUrl` | 空 | 本地 SearXNG 地址（搜索通道之一） |
+| `torProxy` | 空 | Tor SOCKS 地址，如 `127.0.0.1:9050` |
+| `proxyUrl` | 空 | 出网代理（http/https/socks5）；空则透传宿主 `HTTPS_PROXY` 等标准变量，容器/公司网靠它出网 |
+
+可选 API key（Tavily/Exa/Keenable，免 key 也能用，配了只提限额）：
+存进 DSH 凭据域，名字 `DSH_XKIT_TAVILY_API_KEY` /
+`DSH_XKIT_EXA_API_KEY` / `DSH_XKIT_KEENABLE_API_KEY`。
+不要写进仓库或聊天。
+
+## 隐私
+
+- **出口国家判断**：只在「本机没有 uv、需要下载」时请求一次
+  `https://api.country.is/`，只取国家码选下载源，**IP 不落盘、不进日志**。
+  不想发这个请求，把 `downloadRegion` 设成 `cn` 或 `global`。
+- **搜索词外发**：`xkit_search` / `xkit_watch` 会把搜索词并行发往
+  Nitter 公开实例、DuckDuckGo、Startpage、Tavily、You.com、Exa
+  （及你配置的本地 SearXNG）。索引类通道非实时。无 Tor 时部分通道
+  直连，出口 IP 会暴露给上述服务，返回 warnings 会明示；
+  `searchDirect: forbid` 可禁止直连。敏感词不要搜。
+- 读帖/评论/扒账号只请求 FxEmbed（api.fxtwitter.com）与可选的自建 RSSHub。
+- 子进程环境是白名单构造，不继承 DSH 的环境变量；已登录的 Grok CLI
+  不会被调用（恒定禁用），不会花你的订阅池。
+
+## 数据目录与卸载
+
+运行时数据在 `$DSH_HOME/storages/dsh_xkit/`（没设 DSH_HOME 时
+`~/.dsh/storages/dsh_xkit/`）：自管 uv、Python、venv、缓存、状态文件、
+媒体下载都在里面。卸载插件后删掉这个目录即彻底清理；
+你系统里原有的 uv/Python 不受影响。
+
+## 故障排查
+
+- **首次调用很久**：在下载 uv/Python，看 DSH 日志里 `[dsh-xkit]` 的选源记录。
+- **`env_missing` 且下载全失败**：网络问题。手动装 uv 后在 config 填 `uvPath`，
+  或设 `downloadRegion` 强制换一档源重试。
+- **`channels_down`**：免费通道抽风（常见）。先 `xkit_status` 看哪条腿挂了，
+  稍后重试；搜索失败不等于没内容。
+- **搜索结果旧**：索引通道非实时，属正常口径，warnings 已标注。
+- **follow 列表总失败**：上游接口常无数据，是已知缺口，不是账号问题。
+- **想重置运行时**：删数据目录 `storages/dsh_xkit/`，下次调用重新安装。
+
+## 开发
+
+```sh
+npm test          # node:test 单测
+npm run check     # 静态检查
+~/.npm-global/bin/pnpm pack   # 打包 .tgz
+```
+
+设计与审计结论见 `docs/`。上游 muse-xkit 的许可与本地补丁说明见
+`python/LICENSE` 与 `python/NOTICE`。
