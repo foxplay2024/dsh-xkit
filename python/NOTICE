@@ -17,6 +17,12 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v2.9.1
    不补会把 curl/grok 的 UTF-8 输出解成乱码甚至抛 UnicodeDecodeError；
    posix 上行为不变（本来就是 UTF-8）。
 
+5. Windows curl 吊销校验：新增 _curl_ssl_args()，所有 curl 调用
+   在 Windows + Schannel + curl>=7.70 时加 --ssl-revoke-best-effort。
+   Schannel 默认查 CRL/OCSP 吊销列表，连不上就报
+   CRYPT_E_REVOCATION_OFFLINE 整请求失败；best-effort 查不到时放行、
+   证书链仍校验。非 Windows/老 curl 不加。
+
 除此之外未改上游逻辑。审计结论（2026-12-18）：本体无
 fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile
 走系统临时目录）、状态/媒体写入用 mkstemp+os.replace（Windows

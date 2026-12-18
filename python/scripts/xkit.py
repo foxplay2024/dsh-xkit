@@ -181,6 +181,37 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Sa
 TWEET_URL_RE = re.compile(r"(?:x|twitter)\.com/([A-Za-z0-9_]{1,20})/status/(\d{1,25})", re.I)
 
 MAX_BODY = 5_000_000  # hard cap on any HTTP response body (bytes)
+
+_CURL_SSL_ARGS = None
+
+
+def _curl_ssl_args():
+    """Windows Schannel curl 的吊销校验放宽参数（dsh-xkit patch）。
+
+    Windows 自带 curl.exe 用 Schannel 时默认查 CRL/OCSP 吊销列表，
+    连不上吊销服务器就报 CRYPT_E_REVOCATION_OFFLINE 整请求失败。
+    --ssl-revoke-best-effort（curl 7.70+）查不到时放行，证书链仍
+    校验。先探 curl --version：非 Windows、非 Schannel 或版本太旧
+    都不加，免得老 curl 报 unknown option。结果进程内缓存。
+    """
+    global _CURL_SSL_ARGS
+    if _CURL_SSL_ARGS is not None:
+        return list(_CURL_SSL_ARGS)
+    args = []
+    if sys.platform == "win32":
+        try:
+            p = subprocess.run(["curl", "--version"], capture_output=True,
+                               timeout=5)
+            text = p.stdout.decode("utf-8", "replace")
+            m = re.search(r"curl (\d+)\.(\d+)", text)
+            if m and (int(m.group(1)), int(m.group(2))) >= (7, 70) \
+                    and "schannel" in text.lower():
+                args = ["--ssl-revoke-best-effort"]
+        except Exception:
+            args = []
+    _CURL_SSL_ARGS = args
+    return list(args)
+
 _CTRL_RE = re.compile("[\\x00-\\x1f\\x7f\\u0085\\u2028\\u2029]")
 
 
@@ -459,7 +490,7 @@ def http_get(url, timeout=30):
             proxy_arg = ["--proxy", proxy]
         else:
             proxy_arg = ["--proxy", f"socks5h://{os.urandom(4).hex()}:x@{proxy}"]
-        p = subprocess.run(["curl", "-s", "-m", str(timeout)] + proxy_arg +
+        p = subprocess.run(["curl"] + _curl_ssl_args() + [ "-s", "-m", str(timeout)] + proxy_arg +
                            ["--proto", "=https", "--proto-redir", "=https",
                             "--globoff", "--max-filesize", str(MAX_BODY),
                             "-A", UA, "-w", "\n%{http_code}", "--", url],
@@ -2023,7 +2054,7 @@ def _curl_get(url, timeout=25, tor_timeout=None):
     for proxy, tmo in attempts:
         cur = url
         for _hop in range(6):
-            cmd = ["curl", "-s", "-m", str(tmo), "--proto", "=https",
+            cmd = ["curl"] + _curl_ssl_args() + [ "-s", "-m", str(tmo), "--proto", "=https",
                    "--proto-redir", "=https", "--globoff",
                    "--max-filesize", str(MAX_BODY),
                    "-A", UA, "-w", "\n%{http_code} %{redirect_url}"]
@@ -2648,7 +2679,7 @@ def _exa_post(payload, session=None, timeout=30):
             hdr_cfg = _curl_header_config(headers)
         except ValueError:
             return 0, session, ""
-        cmd = ["curl", "-s", "-i", "-m", str(tmo), "--proto", "=https",
+        cmd = ["curl"] + _curl_ssl_args() + [ "-s", "-i", "-m", str(tmo), "--proto", "=https",
                "--proto-redir", "=https", "--globoff",
                "--max-filesize", str(MAX_BODY), "-X", "POST",
                "-A", "xkit-exa/1.0", "-K", "-", "-d", json.dumps(payload)]
@@ -2822,7 +2853,7 @@ def _ddg_fetch(url, cred=None, timeout=20):
     addr = _tor_route(_ddg_tor_addr())
     if not addr and not _search_direct_allowed():
         return 0, ""
-    cmd = ["curl", "-s", "-m", str(timeout), "--proto", "=https",
+    cmd = ["curl"] + _curl_ssl_args() + [ "-s", "-m", str(timeout), "--proto", "=https",
            "--proto-redir", "=https", "--globoff",
            "--max-filesize", str(MAX_BODY)]
     if addr:
@@ -3008,7 +3039,7 @@ def _sp_fetch(url, jar, cred, timeout=15, post_fields=None):
     addr = _tor_route(_sp_tor_addr())
     if not addr and not _search_direct_allowed():
         return 0, ""
-    cmd = ["curl", "-s", "-L", "--max-redirs", "3", "-m", str(timeout),
+    cmd = ["curl"] + _curl_ssl_args() + [ "-s", "-L", "--max-redirs", "3", "-m", str(timeout),
            "--proto", "=https", "--proto-redir", "=https", "--globoff",
            "--max-filesize", str(MAX_BODY)]
     if addr:
@@ -3263,7 +3294,7 @@ def _tor_curl_post(url, payload, headers, timeout=30):
         return 0, ""
     # A browser UA over Tor trips both APIs' WAF (measured 2026-12-11:
     # browser UA -> 403, plain client UA -> 200); identify as xkit.
-    cmd = ["curl", "-s", "-m", str(timeout), "--proto", "=https",
+    cmd = ["curl"] + _curl_ssl_args() + [ "-s", "-m", str(timeout), "--proto", "=https",
            "--proto-redir", "=https", "--globoff",
            "--max-filesize", str(MAX_BODY)]
     if addr:
@@ -3591,7 +3622,7 @@ def _fx1_fetch(url, timeout):
     """
     addr = _tor_route(TOR_PROXY or "127.0.0.1:9050")
     if addr:
-        cmd = ["curl", "-s", "-m", str(timeout), "--proto", "=https",
+        cmd = ["curl"] + _curl_ssl_args() + [ "-s", "-m", str(timeout), "--proto", "=https",
                "--proto-redir", "=https", "--globoff",
                "--max-filesize", str(MAX_BODY),
                "--proxy", f"socks5h://{addr}",
