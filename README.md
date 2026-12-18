@@ -32,10 +32,10 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.3.1.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.3.2.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.3.1.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.3.2.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
@@ -125,7 +125,7 @@ DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
 | `uvPath` | 空 | 指定已有 uv 的绝对路径（配了就以它为准） |
 | `downloadRegion` | `auto` | `auto` 按出口 IP 判 / `cn` 强制国内源 / `global` 强制国外源 |
 | `allowDownload` | `true` | false 时没有 uv 直接报错，不自动下载 uv 本体（Python 仍可能由已有 uv 下载） |
-| `searchDirect` | `allow` | `forbid` 时无 Tor 不许直连搜索服务（更隐私，成功率可能降） |
+| `searchDirect` | `allow` | 设置页「允许直连搜索」开关的配置名；`forbid`（关开关）时无 Tor 不许直连搜索服务（更隐私，成功率可能降）。只影响搜索类工具 |
 | `allowMediaDownload` | `false` | 允许 `xkit_media` 下载（双上限见下；独占队列、count 按剩余钳制、下载中字节刹车） |
 | `mediaDir` | 空 | 媒体存放位置，空 = `~/Downloads/dsh-xkit`；设置页可改，模型不能指定 |
 | `mediaMaxFiles` | `20` | 最多文件数（1–500） |
@@ -147,12 +147,17 @@ DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
   里 7 天（判断失败只缓存 1 小时后重试）；缓存有效期内就绪路径
   零网络请求，**IP 不落盘、不进日志**。不想发这个请求，把
   `downloadRegion` 设成 `cn` 或 `global`（永不请求）。
-- **搜索词外发**：`xkit_search` / `xkit_watch` 会把搜索词并行发往
-  Nitter 公开实例、DuckDuckGo、Startpage、Tavily、You.com、Exa
-  （及你配置的本地 SearXNG）。索引类通道非实时。无 Tor 时部分通道
-  直连，出口 IP 会暴露给上述服务，返回 warnings 会明示；
-  `searchDirect: forbid` 可禁止直连。敏感词不要搜。
-- 读帖/评论/扒账号只请求 FxEmbed（api.fxtwitter.com）与可选的自建 RSSHub。
+- **搜索词外发**：只有搜索类工具 `xkit_search` / `xkit_search_users` /
+  `xkit_watch` 会把搜索词并行发往 Nitter 公开实例、DuckDuckGo、
+  Startpage、Tavily、You.com、Exa（及你配置的本地 SearXNG）。
+  索引类通道非实时。无 Tor 时部分通道直连，出口 IP 会暴露给上述
+  服务，返回 warnings 会明示；关设置页「允许直连搜索」开关
+  （`searchDirect: forbid`）可禁止直连。敏感词不要搜。
+- 读帖/评论/整串/批量/扒账号/资料/粉丝关注/媒体只请求 FxEmbed
+  （api.fxtwitter.com，scrape 另有可选的自建 RSSHub 兜底），
+  `xkit_trends` 请求榜单页、`xkit_hot` 请求 newsnow：这些非搜索
+  工具不走搜索腿、不涉及 Tor 与直连搜索开关。`xkit_status` 会用
+  固定探针词试探各通道，不发送用户搜索词。
 - 子进程环境是白名单构造，不继承 DSH 的环境变量；已登录的 Grok CLI
   不会被调用（恒定禁用），不会花你的订阅池。上游 v3.0.1 新增的
   AI/ML API 付费搜索腿恒定不启用（相关环境变量永不透传），不花钱。
