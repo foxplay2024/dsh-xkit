@@ -30,6 +30,14 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v3.0.1
    XKIT_AIMLAPI / XKIT_AIMLAPI_API_KEY / AIMLAPI_API_KEY 列入
    FORBIDDEN，永不透传/注入子进程，status 显示 SKIP。
 
+7. Windows GBK 打印崩溃：入口对 sys.stdout/stderr 做
+   reconfigure(encoding="utf-8", errors="replace") 守卫。
+   Windows 控制台默认 GBK/cp936，正文带 emoji 时 print 抛
+   UnicodeEncodeError（数据取到了、崩在打印，--json 路径的
+   ensure_ascii=False 输出同样中招）。Node 侧另以 -X utf8
+   启动参数双保险（python -I 隔离模式会忽略
+   PYTHONIOENCODING/PYTHONUTF8 环境变量）。
+
 除此之外未改上游逻辑。审计结论（2026-12-18）：本体无
 fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile
 走系统临时目录）、状态/媒体写入用 mkstemp+os.replace（Windows

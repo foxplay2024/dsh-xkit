@@ -154,6 +154,15 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+# dsh-xkit patch: Windows 控制台默认 GBK/cp936，正文带 emoji 时
+# print 抛 UnicodeEncodeError（数据取到了、崩在打印）。入口强制
+# stdout/stderr UTF-8；Node 侧另有 -X utf8 启动参数双保险。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 FX2 = "https://api.fxtwitter.com/2"
 FX1 = "https://api.fxtwitter.com"
 RSSHUB = os.environ.get("XKIT_RSSHUB_URL", "").rstrip("/")

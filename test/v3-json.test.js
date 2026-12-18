@@ -183,14 +183,16 @@ test("aimlapi 付费腿恒定不启用：白名单不透传、extra 注入被剥
   assert.equal(env.AIMLAPI_API_KEY, undefined);
 });
 
-test("打包 xkit.py 是 v3.0.1 + 5 项补丁重放齐全", () => {
+test("打包 xkit.py 是 v3.0.1 + 本地补丁重放齐全", () => {
   const py = readFileSync(`${root}/python/scripts/xkit.py`, "utf8");
   assert.ok(py.includes("SCHEMA_VERSION = 1"), "v3 结构化输出在");
   assert.ok(py.includes("_aimlapi_enabled"), "aimlapi 腿代码在（靠 env 不启用）");
   assert.ok(py.includes('os.environ.get("XKIT_GROK"'), "补丁1 XKIT_GROK");
   assert.ok(py.includes("XKIT_MEDIA_MAX_FILES"), "补丁3 media 配额");
-  assert.equal((py.match(/encoding="utf-8", errors="replace"/g) || []).length, 3,
-    "补丁4 Windows utf-8 共 3 处");
+  // 补丁4 subprocess utf-8 共 3 处 + 补丁7 入口 reconfigure 1 处
+  assert.equal((py.match(/encoding="utf-8", errors="replace"/g) || []).length, 4,
+    "补丁4+7 Windows utf-8 共 4 处");
+  assert.ok(py.includes("_stream.reconfigure"), "补丁7 入口 reconfigure");
   // 补丁5：定义 1 + 调用 8（含 aimlapi 腿 curl）；版本探测不加防递归
   assert.equal((py.match(/_curl_ssl_args\(\)/g) || []).length, 9);
   assert.ok(py.includes('["curl", "--version"]'), "版本探测 curl 不带 ssl 参数");
