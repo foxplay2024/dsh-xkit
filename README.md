@@ -17,12 +17,25 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 三平台同一套逻辑：查已有 uv → 没有按出口 IP 选国内/国外源下载
 固定版本并校验哈希 → uv 准备 Python 3.12 与 venv。
 
+## DSH 版本兼容
+
+| DSH 版本 | 状态 |
+|---|---|
+| 0.3.0-rc.4 | ✅ 实测（隔离 headless 装包 + 工具注册 + 真调） |
+| 0.2.2-rc.5 | ✅ 实测（同上，含容器真模型调用） |
+| 0.2.3-alpha、0.3.0-rc.1~3 等中间预发布版 | 兼容范围覆盖，未逐个实测 |
+| 0.4.0 及以后 | 未测，范围暂不放行，待新版实测后放开 |
+
+兼容范围写在 `package.json` 的 `engines.dsh`：
+`>=0.2.2-rc.5 <0.4.0-0`（DSH 闸门按 includePrerelease 判定，
+中间预发布版都在范围内；0.4.0 的预发布版会被 `<0.4.0-0` 挡住）。
+
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.1.2.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.1.3.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.1.2.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.1.3.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。

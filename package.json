@@ -6,7 +6,7 @@
     }
   },
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "exports": {
     ".": "./index.js"
@@ -23,7 +23,7 @@
   ],
   "name": "dsh-xkit",
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "private": true,
   "scripts": {
@@ -31,5 +31,5 @@
     "test": "node --test test/*.test.js"
   },
   "type": "module",
-  "version": "0.1.2"
+  "version": "0.1.3"
 }
