@@ -29,9 +29,9 @@ test("服务 URL 校验：loopback 可 http，公网须 https，内网拒", () =
 });
 
 test("数据目录：DSH_HOME 优先，退 ~/.dsh", () => {
-  assert.equal(resolveDataDir({}, { DSH_HOME: "/tmp/dsh-home" }, "/home/u"), "/tmp/dsh-home/storages/dsh_xkit");
-  assert.equal(resolveDataDir({}, {}, "/home/u"), "/home/u/.dsh/storages/dsh_xkit");
-  assert.equal(resolveDataDir({ dataDir: "/custom" }, { DSH_HOME: "/tmp/x" }, "/home/u"), "/custom");
+  assert.equal(resolveDataDir({}, { DSH_HOME: "/tmp/dsh-home" }, "/home/u", "linux"), "/tmp/dsh-home/storages/dsh_xkit");
+  assert.equal(resolveDataDir({}, {}, "/home/u", "linux"), "/home/u/.dsh/storages/dsh_xkit");
+  assert.equal(resolveDataDir({ dataDir: "/custom" }, { DSH_HOME: "/tmp/x" }, "/home/u", "linux"), "/custom");
 });
 
 test("环境白名单：不继承、黑名单永不出现、恒定开关", () => {
@@ -40,7 +40,7 @@ test("环境白名单：不继承、黑名单永不出现、恒定开关", () =>
   try {
     const { config } = normalizeConfig({ searchDirect: "forbid", torProxy: "127.0.0.1:9050" });
     const env = buildChildEnv({
-      config, dataDir: "/data/dsh_xkit",
+      config, dataDir: "/data/dsh_xkit", platform: "linux",
       apiKeys: { tavily: "tv-key" },
       extra: { XKIT_WEIR_CMD: "/bin/evil2", XKIT_GROK: "1", XKIT_SEARXNG_AUTOSTART: "1" },
     });
@@ -65,11 +65,11 @@ test("代理窄例外：config.proxyUrl 优先，否则透传宿主标准变量"
   const inherited = inheritedProxyFromEnv({ HTTPS_PROXY: "http://proxy:3128", NO_PROXY: "localhost", SECRET: "x" });
   assert.equal(inherited.inheritedProxy, "http://proxy:3128");
   const { config } = normalizeConfig({});
-  const env = buildChildEnv({ config, dataDir: "/data", ...inherited });
+  const env = buildChildEnv({ config, dataDir: "/data", platform: "linux", ...inherited });
   assert.equal(env.HTTPS_PROXY, "http://proxy:3128");
   assert.equal(env.SECRET, undefined);
   const cfg2 = normalizeConfig({ proxyUrl: "socks5://127.0.0.1:1080" }).config;
-  const env2 = buildChildEnv({ config: cfg2, dataDir: "/data", ...inherited });
+  const env2 = buildChildEnv({ config: cfg2, dataDir: "/data", platform: "linux", ...inherited });
   assert.equal(env2.HTTPS_PROXY, "socks5://127.0.0.1:1080");
   const bad = normalizeConfig({ proxyUrl: "ftp://x" });
   assert.equal(bad.config.proxyUrl, "");

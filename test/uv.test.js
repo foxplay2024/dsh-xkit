@@ -13,7 +13,9 @@ const plat = PLATFORMS["linux-x64-gnu"];
 test("平台/资产选择", () => {
   assert.equal(platformKey({ platform: "darwin", arch: "arm64" }), "darwin-arm64");
   assert.equal(platformKey({ platform: "linux", arch: "arm64", musl: true }), "linux-arm64-musl");
-  assert.equal(platformKey({ platform: "win32", arch: "x64" }), null);
+  assert.equal(platformKey({ platform: "win32", arch: "x64" }), "win32-x64");
+  assert.equal(platformKey({ platform: "win32", arch: "arm64" }), "win32-arm64");
+  assert.equal(platformKey({ platform: "win32", arch: "ia32" }), null);
   assert.equal(assetName(plat), "uv-x86_64-unknown-linux-gnu.tar.gz");
   assert.equal(wheelName(plat), "uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl");
   assert.equal(detectMusl({ osRelease: 'ID="alpine"\n' }), true);
@@ -31,7 +33,7 @@ test("版本解析与比较", () => {
 
 test("已有 uv 候选顺序：配置→自管→PATH→local→cargo→homebrew", () => {
   const { config } = normalizeConfig({ uvPath: "/opt/my/uv" });
-  const list = uvCandidates({ config, dataDir: "/data/dsh_xkit", env: { PATH: "/a:/b" }, home: "/home/u" });
+  const list = uvCandidates({ config, dataDir: "/data/dsh_xkit", env: { PATH: "/a:/b" }, home: "/home/u", platform: "linux" });
   assert.deepEqual(list.map((c) => c.source),
     ["config", "managed", "path", "path", "local-bin", "cargo-bin", "homebrew", "usr-local"]);
   assert.equal(list[0].path, "/opt/my/uv");
@@ -42,13 +44,13 @@ test("findExistingUv 用第一个版本够的；配置路径坏了直接报错",
   const run = async ({ command }) => command.includes(".local")
     ? { code: 0, stdout: "uv 0.13.0", stderr: "" }
     : { code: null, stdout: "", stderr: "", spawnError: new Error("ENOENT") };
-  const found = await findExistingUv({ config, dataDir: "/data", env: { PATH: "" }, home: "/home/u", run });
+  const found = await findExistingUv({ config, dataDir: "/data", env: { PATH: "" }, home: "/home/u", run, platform: "linux" });
   assert.equal(found.source, "local-bin");
   assert.equal(found.version, "0.13.0");
 
   const bad = normalizeConfig({ uvPath: "/nope/uv" }).config;
   await assert.rejects(
-    findExistingUv({ config: bad, dataDir: "/data", env: { PATH: "" }, home: "/home/u", run }),
+    findExistingUv({ config: bad, dataDir: "/data", env: { PATH: "" }, home: "/home/u", run, platform: "linux" }),
     /uvPath/,
   );
 });

@@ -1,0 +1,32 @@
+name: CI
+
+# 三平台单测 + 静态检查，只跑测试不发布。
+# Windows/macOS 真机证据靠这里的 runner（本地开发机无法真跑 Windows）。
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 单测
+        run: npm test
+      - name: 静态检查
+        run: npm run check
+      - name: Python 本体语法与冒烟
+        shell: bash
+        run: |
+          python3 -m py_compile python/scripts/xkit.py || python -m py_compile python/scripts/xkit.py
+          python3 python/scripts/xkit.py --help > /dev/null || python python/scripts/xkit.py --help > /dev/null

@@ -483,7 +483,7 @@ def http_json(url, timeout=30):
 
 def run(cmd, timeout=120):
     t0 = time.time()
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     return p.returncode, p.stdout, p.stderr, time.time() - t0
 
 
@@ -1926,7 +1926,7 @@ def grok_authed():
         return False
     env = dict(os.environ, PATH=os.path.expanduser("~/.grok/bin:") + os.environ.get("PATH", ""))
     try:
-        p = subprocess.run(["grok", "models"], capture_output=True, text=True, timeout=30, env=env)
+        p = subprocess.run(["grok", "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, env=env)
         return "You are logged in with grok.com" in (p.stdout + p.stderr)
     except Exception:
         return False
@@ -4044,7 +4044,7 @@ def cmd_search(args):
                                 "run_terminal_cmd,search_replace,Agent,read_file,grep,list_dir,web_search,web_fetch",
                                 "--permission-mode", "default",
                                 "--reasoning-effort", "low", "-p", prompt],
-                               capture_output=True, text=True, timeout=120, env=env)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, env=env)
         except subprocess.TimeoutExpired:
             print("[xkit] grok search timed out after 120s", file=sys.stderr)
             p = None

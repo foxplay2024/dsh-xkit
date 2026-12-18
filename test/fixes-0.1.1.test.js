@@ -89,7 +89,7 @@ test("M1: 无代理不走 curl；配代理缺 curl 明确报错不直连", async
     fetchImpl: async () => { throw new Error("不应直连"); },
   });
   await assert.rejects(missing("https://example.com/"), /找不到 curl/);
-  assert.equal(findCurl({ PATH: "bin:." }), null);
+  assert.equal(findCurl({ PATH: "bin:." }, "linux"), null);
 });
 
 // ---------- M2 SSRF ----------
@@ -197,7 +197,7 @@ test("L6: 最后一源均速守卫放宽到 64KB/s", async () => {
 // ---------- L3 / L4 / L5 / L7 / L8 / L9 ----------
 test("L3: uvCandidates 跳过相对 PATH 条目", () => {
   const { config } = normalizeConfig({});
-  const list = uvCandidates({ config, dataDir: "/data", env: { PATH: "bin:.:/usr/bin" }, home: "/home/u" });
+  const list = uvCandidates({ config, dataDir: "/data", env: { PATH: "bin:.:/usr/bin" }, home: "/home/u", platform: "linux" });
   assert.ok(list.every((c) => c.path.startsWith("/")), JSON.stringify(list));
   assert.ok(list.some((c) => c.path === "/usr/bin/uv"));
 });
@@ -286,12 +286,14 @@ async function makeReadyFixture({ markerPatch = {}, configRaw = {} } = {}) {
   const script = "# fake xkit\n";
   await writeFile(join(pluginRoot, "python", "scripts", "xkit.py"), script);
   const scriptHash = createHash("sha256").update(script).digest("hex");
+  const win = process.platform === "win32";
+  const uvName = win ? "uv.exe" : "uv";
   await mkdir(join(dataDir, "bin"), { recursive: true });
-  await mkdir(join(dataDir, "venv", "bin"), { recursive: true });
-  await writeFile(join(dataDir, "bin", "uv"), "fake");
-  await writeFile(join(dataDir, "venv", "bin", "python"), "fake");
+  await mkdir(join(dataDir, "venv", win ? "Scripts" : "bin"), { recursive: true });
+  await writeFile(join(dataDir, "bin", uvName), "fake");
+  await writeFile(join(dataDir, "venv", win ? "Scripts" : "bin", win ? "python.exe" : "python"), "fake");
   const marker = {
-    uvPath: join(dataDir, "bin", "uv"), uvVersion: "0.14.0", uvSource: "managed",
+    uvPath: join(dataDir, "bin", uvName), uvVersion: "0.14.0", uvSource: "managed",
     downloadSource: null, region: "cn", country: "CN",
     regionCheckedAt: new Date().toISOString(), pythonVersion: "3.12.3",
     pluginVersion: PLUGIN_VERSION, xkitSha256: scriptHash,
@@ -302,7 +304,7 @@ async function makeReadyFixture({ markerPatch = {}, configRaw = {} } = {}) {
   const run = async ({ command, args }) => {
     if (args.includes("--version")) return { code: 0, stdout: "uv 0.14.0", stderr: "" };
     if (args.some((a) => a.includes("xkit.py"))) { calls.smoke += 1; return { code: 0, stdout: "help", stderr: "" }; }
-    if (command.endsWith("python")) return { code: 0, stdout: "3.12.3", stderr: "" };
+    if (command.endsWith("python") || command.endsWith("python.exe")) return { code: 0, stdout: "3.12.3", stderr: "" };
     return { code: 0, stdout: "", stderr: "" };
   };
   return {
@@ -368,7 +370,7 @@ test("L2: bin 为符号链接时 bootstrap 拒绝；downloadsUsage 不数符号�
   const outside = join(root, "outside");
   await mkdir(dataDir, { recursive: true });
   await mkdir(outside, { recursive: true });
-  await symlink(outside, join(dataDir, "bin"));
+  await symlink(outside, join(dataDir, "bin"), process.platform === "win32" ? "junction" : undefined);
   const { config } = normalizeConfig({});
   await assert.rejects(
     bootstrap({ config, dataDir, pluginRoot: root, fetchImpl: async () => ({}), run: async () => ({ code: 0, stdout: "", stderr: "" }) }),
@@ -378,13 +380,16 @@ test("L2: bin 为符号链接时 bootstrap 拒绝；downloadsUsage 不数符号�
   const dl = join(root, "downloads");
   await mkdir(dl);
   await writeFile(join(dl, "real.jpg"), "12345");
-  await symlink(join(dl, "real.jpg"), join(dl, "link.jpg"));
+  let linked = true;
+  try { await symlink(join(dl, "real.jpg"), join(dl, "link.jpg")); }
+  catch { linked = false; } // Windows 无开发者模式时文件链接需特权
   const usage = await downloadsUsage(dl);
   assert.equal(usage.files, 1);
   assert.equal(usage.bytes, 5);
+  assert.ok(linked || process.platform === "win32");
 });
 
-test("M1 全链: bootstrap 国家判断经 curl 代理（假 curl 脚本）", async () => {
+test("M1 全链: bootstrap 国家判断经 curl 代理（假 curl 脚本）", { skip: process.platform === "win32" && "假 curl 是 sh 脚本，Windows 靠 mock spawn 单测覆盖" }, async () => {
   const fx = await makeReadyFixture({
     configRaw: { proxyUrl: "http://user:SECRET@127.0.0.1:7890" },
     markerPatch: { regionCheckedAt: new Date(0).toISOString(), region: "unknown", country: null },

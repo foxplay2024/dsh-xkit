@@ -12,4 +12,14 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v2.9.1
    注入），下载前查文件数、单文件流式累计字节超剩余即中止删
    partial 并停止后续；env 未设时行为与上游一致。
 
-除此之外未改上游逻辑。升级上游版本时需重放以上补丁并更新本文件。
+4. Windows 编码：subprocess.run 的 text=True 补 encoding="utf-8",
+   errors="replace"（3 处）。Windows 控制台默认 cp936 等本地编码，
+   不补会把 curl/grok 的 UTF-8 输出解成乱码甚至抛 UnicodeDecodeError；
+   posix 上行为不变（本来就是 UTF-8）。
+
+除此之外未改上游逻辑。审计结论（2026-12-18）：本体无
+fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile
+走系统临时目录）、状态/媒体写入用 mkstemp+os.replace（Windows
+同卷原子替换成立）、os.chmod 0o600 在 Windows 为近似语义不报错、
+curl 调用走 PATH（Windows 自带 curl.exe 在 System32，受控 PATH
+已包含）。升级上游版本时需重放以上补丁并更新本文件。

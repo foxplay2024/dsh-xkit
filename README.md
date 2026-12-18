@@ -4,14 +4,25 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 不用 X 账号、不用 cookie、不用 API key，不花订阅池。
 
 底层复用 [muse-xkit](https://github.com/Jonnyhlkw/muse-xkit) v2.9.1（MIT），
-用 [uv](https://docs.astral.sh/uv/) 管 Python 3.12。支持 macOS / Linux（arm64 与 x64）。
+用 [uv](https://docs.astral.sh/uv/) 管 Python 3.12。
+
+## 平台支持
+
+| 平台 | 架构 | 说明 |
+|---|---|---|
+| macOS | arm64 / x64 | |
+| Linux | x64 / arm64（gnu 与 musl） | Alpine 等 musl 发行版自动识别 |
+| Windows | x64 / arm64 | Windows 10+（自带 curl.exe）；数据目录在 `%USERPROFILE%\.dsh\storages\dsh_xkit\` |
+
+三平台同一套逻辑：查已有 uv → 没有按出口 IP 选国内/国外源下载
+固定版本并校验哈希 → uv 准备 Python 3.12 与 venv。
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.1.1.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.1.2.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.1.1.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.1.2.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
@@ -22,7 +33,9 @@ dsh plugin --profile <profile名> add ./dsh-xkit-0.1.1.tgz
 第一次调用任何 xkit 工具时，插件会自己准备运行时：
 
 1. **先查已有 uv**：插件配置路径 → 插件自管目录 → PATH → `~/.local/bin`
-   → `~/.cargo/bin` → Homebrew。找到版本够新（≥0.11）的直接用，
+   → `~/.cargo/bin` → Homebrew（Windows：`%USERPROFILE%\.local\bin` →
+   `.cargo\bin` → Scoop → Chocolatey，认 `uv.exe`）。
+   找到版本够新（≥0.11）的直接用，
    **不下载、不覆盖、不改你的 shell 配置**。
 2. **没有才下载**：先查出口 IP 的国家（只取国家码，结果缓存 7 天，
    见「隐私」），
@@ -33,7 +46,8 @@ dsh plugin --profile <profile名> add ./dsh-xkit-0.1.1.tgz
 3. 下载的是**固定版本 uv 0.14.0** 的压缩包，插件内嵌 SHA256 校验，
    校验不过直接弃用换源。**绝不执行任何 installer 脚本**
    （没有 `curl | sh`）。uv 装进插件数据目录，用绝对路径调用。
-4. Python 3.12 优先用系统已有的；没有则由 uv 下载（国内走 npmmirror /
+4. Python 3.12 优先用系统已有的（Windows 的 Microsoft Store
+   `python.exe` 占位程序会被识别并跳过，改由 uv 下载）；没有则由 uv 下载（国内走 npmmirror /
    中科大镜像，出口判断失败时官方→npmmirror→中科大，失败自动换源），
    venv 建在插件数据目录。之后每次调用直接用 venv，不联网装环境。
    注意 `allowDownload=false` 只管 uv 本体：已有 uv 但没有系统
@@ -101,9 +115,10 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 ## 数据目录与卸载
 
 运行时数据在 `$DSH_HOME/storages/dsh_xkit/`（没设 DSH_HOME 时
-`~/.dsh/storages/dsh_xkit/`）：自管 uv、Python、venv、缓存、状态文件、
-媒体下载都在里面。卸载插件后删掉这个目录即彻底清理；
-你系统里原有的 uv/Python 不受影响。
+`~/.dsh/storages/dsh_xkit/`，Windows 为
+`%USERPROFILE%\.dsh\storages\dsh_xkit\`）：自管 uv、Python、venv、
+缓存、状态文件、媒体下载都在里面。用文件管理器打开该目录即可查看；
+卸载插件后删掉这个目录即彻底清理，你系统里原有的 uv/Python 不受影响。
 
 ## 故障排查
 
@@ -112,8 +127,9 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
   或设 `downloadRegion` 强制换一档源重试。配了代理时确认机器装了
   curl（uv 下载链经 curl 走代理；没有 curl 会明确报错、不静默直连）。
 - **搜索腿全 DOWN 且 warnings 提 curl**：机器没装 curl，搜索通道
-  依赖它。装 curl（macOS/Linux 一般自带）后重试；`xkit_status`
-  返回的 `data.curlAvailable` 可确认。
+  依赖它。装 curl 后重试（macOS/Linux 一般自带；Windows 10+ 自带
+  `curl.exe`，在 `C:\Windows\System32`）；`xkit_status` 返回的
+  `data.curlAvailable` 可确认。
 - **`channels_down`**：免费通道抽风（常见）。先 `xkit_status` 看哪条腿挂了，
   稍后重试；搜索失败不等于没内容。
 - **搜索结果旧**：索引通道非实时，属正常口径，warnings 已标注。
@@ -125,8 +141,11 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 ```sh
 npm test          # node:test 单测
 npm run check     # 静态检查
-~/.npm-global/bin/pnpm pack   # 打包 .tgz
+pnpm pack         # 打包 .tgz
 ```
+
+CI（`.github/workflows/ci.yml`）在 windows-latest / macos-latest /
+ubuntu-latest 三平台跑单测与静态检查，只跑测试不发布。
 
 设计与审计结论见 `docs/`。上游 muse-xkit 的许可与本地补丁说明见
 `python/LICENSE` 与 `python/NOTICE`。
