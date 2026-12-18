@@ -42,7 +42,7 @@ test("batch 只收 urls 数组走 stdin", () => {
 });
 
 test("media 下载需配置开启且目录固定", () => {
-  assert.throws(() => tool("xkit_media").build({ target: "@jack", download: true }, ctx), /allowMediaDownload/);
+  assert.throws(() => tool("xkit_media").build({ target: "@jack", download: true }, ctx), /允许下载/);
   const onCtx = { config: normalizeConfig({ allowMediaDownload: true }).config, downloadsDir: "/data/downloads" };
   const built = tool("xkit_media").build({ target: "@jack", download: true }, onCtx);
   assert.ok(built.argv.includes("/data/downloads"));

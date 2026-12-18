@@ -32,10 +32,10 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.1.3.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.2.0.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.1.3.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.2.0.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
@@ -88,9 +88,31 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 `channels_down` 免费通道当前拿不到（稍后重试，不等于内容不存在）、
 `busy` 队列忙、`timeout` 超时、`env_missing` 运行时安装问题。
 
+## 设置页
+
+DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
+
+- 顶部状态：uv / Python 版本、出口地区、下载源；
+- **出网代理**：填 http/https/socks5 地址（留空直连），「测试连接」
+  显示出口国家与延迟；账号密码只存本机、界面脱敏显示。
+  国内直连时搜索通道容易超时，配代理可明显改善；
+- **下载地区**：自动判断 / 国内镜像 / 国外官方；
+- **允许直连搜索**开关；
+- **媒体下载**：允许开关、存放位置（默认 `~/Downloads/dsh-xkit`，
+  Windows 为 `%USERPROFILE%\Downloads\dsh-xkit`，可选择文件夹）、
+  已用/上限进度、最多文件数（默认 20，1–500）与最多占用空间
+  （默认 200MB，10MB–5GB）双上限谁先到谁生效；
+  「在文件管理器中打开」「清理已下载」（只删插件自己下载登记的
+  文件，你自己的文件不动，删前确认）。
+  换位置旧文件不自动搬；上限调小到比已用少不删文件、只暂停新下载；
+- 保存即生效，不用重启；「恢复默认」清掉设置页保存值。
+
+设置保存值优先于下面的 cordis `config`。模型没有改设置的工具，
+也不能指定媒体存放路径。
+
 ## 配置
 
-插件 `config`（cordis.patch.yml 里改，全部可选）：
+插件 `config`（cordis.patch.yml 里改，全部可选；设置页保存值优先）：
 
 | 项 | 默认 | 说明 |
 |---|---|---|
@@ -98,7 +120,10 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 | `downloadRegion` | `auto` | `auto` 按出口 IP 判 / `cn` 强制国内源 / `global` 强制国外源 |
 | `allowDownload` | `true` | false 时没有 uv 直接报错，不自动下载 uv 本体（Python 仍可能由已有 uv 下载） |
 | `searchDirect` | `allow` | `forbid` 时无 Tor 不许直连搜索服务（更隐私，成功率可能降） |
-| `allowMediaDownload` | `false` | 允许 `xkit_media` 下载到数据目录 `downloads/`（硬配额 20 文件/200MB：独占队列、count 按剩余钳制、下载中字节刹车） |
+| `allowMediaDownload` | `false` | 允许 `xkit_media` 下载（双上限见下；独占队列、count 按剩余钳制、下载中字节刹车） |
+| `mediaDir` | 空 | 媒体存放位置，空 = `~/Downloads/dsh-xkit`；设置页可改，模型不能指定 |
+| `mediaMaxFiles` | `20` | 最多文件数（1–500） |
+| `mediaMaxMB` | `200` | 最多占用 MB（10–5120） |
 | `rsshubUrl` | 空 | 自建 RSSHub 地址（scrape 兜底通道） |
 | `searxngUrl` | 空 | 本地 SearXNG 地址（搜索通道之一） |
 | `torProxy` | 空 | Tor SOCKS 地址，如 `127.0.0.1:9050` |
@@ -130,7 +155,7 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 运行时数据在 `$DSH_HOME/storages/dsh_xkit/`（没设 DSH_HOME 时
 `~/.dsh/storages/dsh_xkit/`，Windows 为
 `%USERPROFILE%\.dsh\storages\dsh_xkit\`）：自管 uv、Python、venv、
-缓存、状态文件、媒体下载都在里面。用文件管理器打开该目录即可查看；
+缓存、状态文件都在里面（媒体下载默认在 `~/Downloads/dsh-xkit`，见设置页）。用文件管理器打开该目录即可查看；
 卸载插件后删掉这个目录即彻底清理，你系统里原有的 uv/Python 不受影响。
 
 ## 故障排查

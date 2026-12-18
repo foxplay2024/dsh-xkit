@@ -12,6 +12,8 @@ import { ENVELOPE_SCHEMA, renderEnvelope } from "./lib/envelope.js";
 import { XkitRuntime } from "./lib/runtime.js";
 import { registerBundledSkill } from "./lib/skillText.js";
 import { TOOLS } from "./lib/tools.js";
+import { SettingsStore } from "./lib/settings.js";
+import { SETTINGS_PREFIX, createSettingsHandler } from "./lib/settingsRoutes.js";
 
 export const name = "dsh-xkit";
 // credentials 不进 inject：headless profile 没有该服务，声明了插件会
@@ -33,6 +35,9 @@ export async function apply(ctx, rawConfig = {}) {
   const { config, warnings } = normalizeConfig(rawConfig);
   for (const warning of warnings) console.warn(`[dsh-xkit] ${warning}`);
   const dataDir = resolveDataDir(config);
+  // 设置页保存值覆盖 cordis config，保存即生效（runtime 每次现取）。
+  const settingsStore = await new SettingsStore({ dataDir, baseConfig: config }).load();
+  for (const warning of settingsStore.warnings) console.warn(`[dsh-xkit] ${warning}`);
 
   const resolveApiKeys = async () => {
     const keys = {};
@@ -50,7 +55,9 @@ export async function apply(ctx, rawConfig = {}) {
   };
 
   const runtime = new XkitRuntime({
-    config, configWarnings: warnings, dataDir, pluginRoot: PLUGIN_ROOT,
+    config: settingsStore.effectiveConfig(),
+    configProvider: () => settingsStore.effectiveConfig(),
+    configWarnings: warnings, dataDir, pluginRoot: PLUGIN_ROOT,
     resolveApiKeys,
     log: (line) => console.info(line),
   });
@@ -77,5 +84,37 @@ export async function apply(ctx, rawConfig = {}) {
       },
     }));
   }
+  // 设置页数据桥：webServer 是可选设施，不进 inject；没有就只有工具、
+  // 没有设置栏目数据（headless 优雅降级），绝不拖垮启动。
+  const routeDisposers = [];
+  let routesRegistered = false;
+  const registerSettingsRoutes = (webServerArg) => {
+    if (routesRegistered) return;
+    let webServer = webServerArg;
+    try { webServer = webServer ?? ctx.get("webServer"); } catch { webServer = null; }
+    if (!webServer || typeof webServer.register !== "function") return;
+    try {
+      routeDisposers.push(webServer.register({
+        kind: "prefix",
+        path: SETTINGS_PREFIX,
+        handler: createSettingsHandler({
+          store: settingsStore, runtime, dataDir,
+          getDirectoryPicker: () => { try { return ctx.get("directoryPicker"); } catch { return null; } },
+        }),
+      }));
+      routesRegistered = true;
+    } catch (err) {
+      console.warn("[dsh-xkit] 设置页路由注册失败（工具不受影响）:", err?.message ?? err);
+    }
+  };
+  registerSettingsRoutes(undefined);
+  ctx.on("internal/service", (service, value) => {
+    if (service === "webServer") registerSettingsRoutes(value);
+  });
+  ctx.effect(() => () => {
+    for (const dispose of routeDisposers.splice(0)) { try { dispose(); } catch { /* 已移除 */ } }
+    routesRegistered = false;
+  });
+
   console.info(`[dsh-xkit] 已注册 ${TOOLS.length} 个 xkit 工具，数据目录 ${dataDir}`);
 }

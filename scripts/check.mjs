@@ -9,7 +9,7 @@ let failures = 0;
 const fail = (msg) => { failures += 1; console.error(`✗ ${msg}`); };
 const ok = (msg) => console.log(`✓ ${msg}`);
 
-const jsFiles = ["index.js", ...readdirSync(join(root, "lib")).filter((f) => f.endsWith(".js")).map((f) => `lib/${f}`),
+const jsFiles = ["index.js", "client/client.js", ...readdirSync(join(root, "lib")).filter((f) => f.endsWith(".js")).map((f) => `lib/${f}`),
   ...readdirSync(join(root, "test")).filter((f) => f.endsWith(".js")).map((f) => `test/${f}`)];
 for (const file of jsFiles) {
   try { execFileSync(process.execPath, ["--check", join(root, file)], { stdio: "pipe" }); }
@@ -18,11 +18,13 @@ for (const file of jsFiles) {
 ok(`node --check ${jsFiles.length} 个文件`);
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-if (pkg.name !== "dsh-xkit" || pkg.version !== "0.1.3" || pkg.type !== "module") fail("package.json name/version/type 不对");
+if (pkg.name !== "dsh-xkit" || pkg.version !== "0.2.0" || pkg.type !== "module") fail("package.json name/version/type 不对");
 if (pkg.engines?.dsh !== ">=0.2.2-rc.5 <0.4.0-0") fail("engines.dsh 兼容范围不对（须覆盖 0.2.2-rc.5 与 0.3.0-rc.4）");
 if (pkg.peerDependencies?.["@deepseek-ai/dsh-tools"] !== ">=0.2.2-rc.5 <0.4.0-0") fail("peer dsh-tools 兼容范围不对");
 if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("dsh.bundle.patch 缺失");
-for (const needed of ["index.js", "cordis.patch.yml", "lib", "skills"]) {
+if (pkg.exports?.["./client"] !== "./client/client.js") fail("exports ./client 缺失（设置栏目加载不了）");
+if (pkg.dsh?.client?.platform !== "web") fail("dsh.client.platform 应为 web");
+for (const needed of ["index.js", "cordis.patch.yml", "lib", "client", "skills"]) {
   if (!pkg.files?.includes(needed)) fail(`package.json files 缺 ${needed}（打包会漏）`);
 }
 if (!pkg.files?.some((f) => f === "python" || f.startsWith("python/"))) fail("package.json files 缺 python（打包会漏）");
