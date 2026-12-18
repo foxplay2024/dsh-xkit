@@ -8,10 +8,10 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.1.0.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.1.1.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.1.0.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.1.1.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
@@ -24,7 +24,8 @@ dsh plugin --profile <profile名> add ./dsh-xkit-0.1.0.tgz
 1. **先查已有 uv**：插件配置路径 → 插件自管目录 → PATH → `~/.local/bin`
    → `~/.cargo/bin` → Homebrew。找到版本够新（≥0.11）的直接用，
    **不下载、不覆盖、不改你的 shell 配置**。
-2. **没有才下载**：先查出口 IP 的国家（只取国家码，见「隐私」），
+2. **没有才下载**：先查出口 IP 的国家（只取国家码，结果缓存 7 天，
+   见「隐私」），
    - 国内出口：中科大镜像 → 清华 PyPI → 阿里云 PyPI → 中科大 PyPI → 官方源；
    - 国外出口：官方源 → GitHub → PyPI → 国内镜像兜底；
    - 判断失败：多源顺序试错。
@@ -33,8 +34,13 @@ dsh plugin --profile <profile名> add ./dsh-xkit-0.1.0.tgz
    校验不过直接弃用换源。**绝不执行任何 installer 脚本**
    （没有 `curl | sh`）。uv 装进插件数据目录，用绝对路径调用。
 4. Python 3.12 优先用系统已有的；没有则由 uv 下载（国内走 npmmirror /
-   中科大镜像，失败自动换源），venv 建在插件数据目录。
-   之后每次调用直接用 venv，不联网装环境。
+   中科大镜像，出口判断失败时官方→npmmirror→中科大，失败自动换源），
+   venv 建在插件数据目录。之后每次调用直接用 venv，不联网装环境。
+   注意 `allowDownload=false` 只管 uv 本体：已有 uv 但没有系统
+   Python 3.12 时，Python 仍可能由 uv 下载。
+5. 两个 DSH 进程共用同一数据目录同时首调时，跨进程文件锁保证
+   只装一次，另一个等待后复用。下载重定向逐跳校验，只许 https
+   公网域名，不会被引向内网地址。
 
 首次安装一般几十秒到几分钟（看网速），之后调用是秒级。
 
@@ -63,13 +69,13 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 |---|---|---|
 | `uvPath` | 空 | 指定已有 uv 的绝对路径（配了就以它为准） |
 | `downloadRegion` | `auto` | `auto` 按出口 IP 判 / `cn` 强制国内源 / `global` 强制国外源 |
-| `allowDownload` | `true` | false 时没有 uv 直接报错，不自动下载 |
+| `allowDownload` | `true` | false 时没有 uv 直接报错，不自动下载 uv 本体（Python 仍可能由已有 uv 下载） |
 | `searchDirect` | `allow` | `forbid` 时无 Tor 不许直连搜索服务（更隐私，成功率可能降） |
-| `allowMediaDownload` | `false` | 允许 `xkit_media` 下载到数据目录 `downloads/`（配额 20 文件/200MB） |
+| `allowMediaDownload` | `false` | 允许 `xkit_media` 下载到数据目录 `downloads/`（硬配额 20 文件/200MB：独占队列、count 按剩余钳制、下载中字节刹车） |
 | `rsshubUrl` | 空 | 自建 RSSHub 地址（scrape 兜底通道） |
 | `searxngUrl` | 空 | 本地 SearXNG 地址（搜索通道之一） |
 | `torProxy` | 空 | Tor SOCKS 地址，如 `127.0.0.1:9050` |
-| `proxyUrl` | 空 | 出网代理（http/https/socks5）；空则透传宿主 `HTTPS_PROXY` 等标准变量，容器/公司网靠它出网 |
+| `proxyUrl` | 空 | 出网代理（http/https/socks5/socks5h）；覆盖全部出网：uv 下载链（国家判断/wheel 索引/uv 本体，经 curl，凭据只走 stdin 不进进程参数）与 xkit 子进程。空则透传宿主 `HTTPS_PROXY` 等标准变量。配了代理但机器没有 curl 时明确报错，不会静默直连 |
 
 可选 API key（Tavily/Exa/Keenable，免 key 也能用，配了只提限额）：
 存进 DSH 凭据域，名字 `DSH_XKIT_TAVILY_API_KEY` /
@@ -78,9 +84,11 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 
 ## 隐私
 
-- **出口国家判断**：只在「本机没有 uv、需要下载」时请求一次
-  `https://api.country.is/`，只取国家码选下载源，**IP 不落盘、不进日志**。
-  不想发这个请求，把 `downloadRegion` 设成 `cn` 或 `global`。
+- **出口国家判断**：需要选下载源时请求 `https://api.country.is/`，
+  只取国家码，结果（国家码+档位）缓存在数据目录 `bootstrap.json`
+  里 7 天（判断失败只缓存 1 小时后重试）；缓存有效期内就绪路径
+  零网络请求，**IP 不落盘、不进日志**。不想发这个请求，把
+  `downloadRegion` 设成 `cn` 或 `global`（永不请求）。
 - **搜索词外发**：`xkit_search` / `xkit_watch` 会把搜索词并行发往
   Nitter 公开实例、DuckDuckGo、Startpage、Tavily、You.com、Exa
   （及你配置的本地 SearXNG）。索引类通道非实时。无 Tor 时部分通道
@@ -101,7 +109,11 @@ warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
 
 - **首次调用很久**：在下载 uv/Python，看 DSH 日志里 `[dsh-xkit]` 的选源记录。
 - **`env_missing` 且下载全失败**：网络问题。手动装 uv 后在 config 填 `uvPath`，
-  或设 `downloadRegion` 强制换一档源重试。
+  或设 `downloadRegion` 强制换一档源重试。配了代理时确认机器装了
+  curl（uv 下载链经 curl 走代理；没有 curl 会明确报错、不静默直连）。
+- **搜索腿全 DOWN 且 warnings 提 curl**：机器没装 curl，搜索通道
+  依赖它。装 curl（macOS/Linux 一般自带）后重试；`xkit_status`
+  返回的 `data.curlAvailable` 可确认。
 - **`channels_down`**：免费通道抽风（常见）。先 `xkit_status` 看哪条腿挂了，
   稍后重试；搜索失败不等于没内容。
 - **搜索结果旧**：索引通道非实时，属正常口径，warnings 已标注。

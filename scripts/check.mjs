@@ -18,7 +18,7 @@ for (const file of jsFiles) {
 ok(`node --check ${jsFiles.length} 个文件`);
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-if (pkg.name !== "dsh-xkit" || pkg.version !== "0.1.0" || pkg.type !== "module") fail("package.json name/version/type 不对");
+if (pkg.name !== "dsh-xkit" || pkg.version !== "0.1.1" || pkg.type !== "module") fail("package.json name/version/type 不对");
 if (pkg.engines?.dsh !== "0.2.2-rc.5") fail("engines.dsh 未钉 0.2.2-rc.5");
 if (pkg.peerDependencies?.["@deepseek-ai/dsh-tools"] !== "0.2.2-rc.5") fail("peer dsh-tools 未钉 0.2.2-rc.5");
 if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("dsh.bundle.patch 缺失");
@@ -29,16 +29,24 @@ if (!pkg.files?.some((f) => f === "python" || f.startsWith("python/"))) fail("pa
 ok("package.json 契约");
 
 for (const needed of ["cordis.patch.yml", "python/pyproject.toml", "python/scripts/xkit.py",
-  "python/LICENSE", "python/NOTICE", "skills/xkit/SKILL.md", "README.md", "AGENTS.md"]) {
+  "python/LICENSE", "python/NOTICE", "skills/xkit/SKILL.md", "README.md", "AGENTS.md",
+  "lib/proxyFetch.js", "lib/lock.js", "lib/redact.js"]) {
   if (!existsSync(join(root, needed))) fail(`缺文件 ${needed}`);
 }
 ok("必需文件齐全");
+
+const readme = readFileSync(join(root, "README.md"), "utf8");
+if (!readme.includes(`dsh-xkit-${pkg.version}.tgz`)) fail("README 安装包名与 package.json 版本不一致");
+const { PLUGIN_VERSION } = await import(join(root, "lib/uv.js"));
+if (PLUGIN_VERSION !== pkg.version) fail(`PLUGIN_VERSION ${PLUGIN_VERSION} != package.json ${pkg.version}`);
+ok("版本一致");
 
 const pyproject = readFileSync(join(root, "python/pyproject.toml"), "utf8");
 if (!pyproject.includes('requires-python = "==3.12.*"')) fail("pyproject 未钉 Python 3.12");
 if (!pyproject.includes("package = false")) fail("pyproject 未设 package=false");
 const xkitPy = readFileSync(join(root, "python/scripts/xkit.py"), "utf8");
 if (!xkitPy.includes('os.environ.get("XKIT_GROK"')) fail("xkit.py 缺 XKIT_GROK 补丁");
+if (!xkitPy.includes("XKIT_MEDIA_MAX_FILES")) fail("xkit.py 缺 media 硬配额补丁");
 ok("python 打包与补丁");
 
 const { TOOLS } = await import(join(root, "lib/tools.js"));
@@ -56,7 +64,8 @@ ok("工具数与 schema 子集");
 for (const file of ["index.js", ...readdirSync(join(root, "lib")).map((f) => `lib/${f}`)]) {
   const text = readFileSync(join(root, file), "utf8");
   for (const name of ["XKIT_WEIR_CMD", "XKIT_SYNDICATION_CMD", "XKIT_SEARXNG_START_CMD", "XKIT_EXA_MCP_URL"]) {
-    const sets = text.match(new RegExp(`${name}\\s*[:=]`, "g")) || [];
+    // 直写 NAME= / NAME: 与括号写法 env["NAME"]= 都算设置。
+    const sets = text.match(new RegExp(`${name}\\s*[:=]|\\[\\s*["'\`]${name}["'\`]\\s*\\]\\s*=`, "g")) || [];
     if (file !== "lib/env.js" && sets.length) fail(`${file} 设置了黑名单变量 ${name}`);
   }
 }

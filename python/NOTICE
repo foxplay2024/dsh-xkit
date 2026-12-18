@@ -7,5 +7,9 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v2.9.1
    （不探登录态、不花用户订阅池）。dsh-xkit 运行时恒定设置
    XKIT_GROK=0；单独运行脚本时默认行为与上游一致。
 2. 模块文档字符串补 XKIT_GROK 环境变量说明。
+3. media 下载硬配额：cmd_media / _download_media 读
+   XKIT_MEDIA_MAX_FILES / XKIT_MEDIA_MAX_BYTES（Node 按剩余配额
+   注入），下载前查文件数、单文件流式累计字节超剩余即中止删
+   partial 并停止后续；env 未设时行为与上游一致。
 
 除此之外未改上游逻辑。升级上游版本时需重放以上补丁并更新本文件。

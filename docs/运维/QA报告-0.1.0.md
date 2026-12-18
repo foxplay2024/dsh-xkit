@@ -18,7 +18,7 @@
   （merged-search，DDG 腿出结果，Tavily/You/Exa 限流、Nitter 全灭
   均在 warnings 明示）；xkit_hot 微博热榜 ok；
   xkit_scrape @poteto count=3 ok（上游返回 41 条裁剪到 3 并标注）。
-- 打包 `pnpm pack`：dsh-xkit-0.1.0.tgz 约 203KB，内容 18 文件，
+- 打包 `pnpm pack`：dsh-xkit-0.1.0.tgz 88,383 字节（约 88KB），内容 18 文件，
   无 pycache/测试/脚本混入。
 - 本地真 DSH 冒烟（隔离 DSH_HOME、headless profile 装 tgz）：
   bundle 登记、dump-config 含 dsh-xkit；本地 mock OpenAI 模型

@@ -122,6 +122,10 @@ Environment variables (all optional):
                       leg and switches it to the keyed endpoint)
   XKIT_GROK           0 disables the Grok CLI channel entirely
                       (dsh-xkit patch; no login probe, no pool spend)
+  XKIT_MEDIA_MAX_FILES / XKIT_MEDIA_MAX_BYTES
+                      dsh-xkit patch: hard quota for one media
+                      --download run (max new files / max total
+                      bytes); unset = upstream behaviour
   XKIT_TRENDS24_DISABLE 1 makes the trends24 source raise (test hook
                       for exercising the getdaytrends fallback)
 """
@@ -1474,13 +1478,37 @@ def _media_filename(sid, idx, kind, url):
     return f"{safe_sid}-{idx}{ext}"
 
 
-def _download_media(url, dest, timeout=120):
+class _MediaQuotaExceeded(Exception):
+    """dsh-xkit patch: media download hit the XKIT_MEDIA_MAX_* quota."""
+
+
+def _media_quota_from_env():
+    """(max_files, max_bytes) for one media download run; None = no cap.
+    dsh-xkit patch: Node injects the remaining quota; unset keeps the
+    upstream behaviour exactly."""
+    def _parse(name):
+        raw = os.environ.get(name)
+        if raw is None or str(raw).strip() == "":
+            return None
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+    return _parse("XKIT_MEDIA_MAX_FILES"), _parse("XKIT_MEDIA_MAX_BYTES")
+
+
+def _download_media(url, dest, timeout=120, max_bytes=None):
     """Stream one whitelisted media URL to dest. Returns bytes written.
     Raises on non-whitelist host, oversize, or transport failure;
     writes via a unique mkstemp file (never following a planted symlink)
-    and removes partial files on error so a retry never sees a stub."""
+    and removes partial files on error so a retry never sees a stub.
+    max_bytes (dsh-xkit patch) caps this file at the remaining quota:
+    streaming total past it aborts and deletes the partial file."""
     if not _media_url(url):
         raise ValueError("media url not on whitelist")
+    cap = _MEDIA_MAX_BYTES if max_bytes is None else min(_MEDIA_MAX_BYTES, max_bytes)
+    if cap <= 0:
+        raise _MediaQuotaExceeded("media quota exhausted before download")
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     total = 0
     d = os.path.dirname(os.path.abspath(dest)) or "."
@@ -1496,7 +1524,11 @@ def _download_media(url, dest, timeout=120):
                     if not chunk:
                         break
                     total += len(chunk)
-                    if total > _MEDIA_MAX_BYTES:
+                    if total > cap:
+                        if max_bytes is not None and max_bytes < _MEDIA_MAX_BYTES:
+                            raise _MediaQuotaExceeded(
+                                f"media quota exceeded: file would pass "
+                                f"remaining {max_bytes} bytes")
                         raise ValueError(
                             f"media exceeds {_MEDIA_MAX_BYTES} bytes cap")
                     f.write(chunk)
@@ -1557,7 +1589,13 @@ def cmd_media(args):
         print(f"    [{kind}] ({sid}) {u}")
     if args.download:
         os.makedirs(args.download, exist_ok=True)
+        # dsh-xkit patch: hard quota for this run (remaining files/bytes
+        # injected by Node). Checked before each file and streamed
+        # during it; hitting it stops the rest, partial file deleted.
+        quota_files, quota_bytes = _media_quota_from_env()
         ok = skip = fail = 0
+        used_files = used_bytes = 0
+        quota_hit = False
         for i, (sid, kind, u) in enumerate(items, 1):
             name = _media_filename(sid, i, kind, u)
             dest = os.path.join(args.download, name)
@@ -1565,16 +1603,42 @@ def cmd_media(args):
                 print(f"    [skip exists] {name}")
                 skip += 1
                 continue
+            if quota_files is not None and used_files >= quota_files:
+                quota_hit = True
+                print(f"[xkit] media quota reached: files {used_files}/"
+                      f"{quota_files}, stopping", file=sys.stderr)
+                break
+            remaining = None if quota_bytes is None else quota_bytes - used_bytes
+            if remaining is not None and remaining <= 0:
+                quota_hit = True
+                print(f"[xkit] media quota reached: bytes {used_bytes}/"
+                      f"{quota_bytes}, stopping", file=sys.stderr)
+                break
             try:
-                n = _download_media(u, dest)
+                n = _download_media(u, dest, max_bytes=remaining)
                 print(f"    [saved] {name} ({n} bytes)")
                 ok += 1
+                used_files += 1
+                used_bytes += n
+            except _MediaQuotaExceeded as e:
+                print(f"[xkit] media quota reached: {e}; "
+                      f"used {used_files} files / {used_bytes} bytes, "
+                      f"stopping", file=sys.stderr)
+                quota_hit = True
+                fail += 1
+                break
             except Exception as e:
                 print(f"    [failed] {name}: {str(e)[:120]}",
                       file=sys.stderr)
                 fail += 1
+        quota_note = ""
+        if quota_files is not None or quota_bytes is not None:
+            quota_note = (f" quota_files={quota_files} "
+                          f"quota_bytes={quota_bytes} "
+                          f"used_files={used_files} used_bytes={used_bytes}"
+                          f"{' quota_hit=1' if quota_hit else ''}")
         print(f"[xkit] download ok={ok} skip={skip} fail={fail} "
-              f"dir={args.download}")
+              f"dir={args.download}{quota_note}")
         if ok == 0 and skip == 0:
             sys.exit(3)
     print(f"[xkit] channel={channel} elapsed={time.time()-t0:.1f}s")
