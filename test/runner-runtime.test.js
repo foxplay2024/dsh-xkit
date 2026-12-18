@@ -114,3 +114,26 @@ test("runtime 参数错误不触发 bootstrap", async () => {
   assert.equal(env.error.code, "bad_input");
   assert.equal(calls, 0);
 });
+
+test("直连警告 runtime 传参：无代理搜索直连必须警告（恒真 bug 回归）", async () => {
+  const mk = (configPatch, env) => new XkitRuntime({
+    config: normalizeConfig(configPatch).config, dataDir: "/tmp/xkit-test-data", pluginRoot: "/tmp",
+    env,
+    bootstrapFn: async () => ({ uvPath: "/bin/uv", uvVersion: "0.14.0", uvSource: "managed", region: "global", country: "US", pythonPath: "/bin/python" }),
+    run: async () => ({
+      code: 0,
+      stdout: JSON.stringify({ schema_version: 1, command: "search", ok: true, channel: "merged(ddg(direct))", elapsed_seconds: 0.1, posts: [] }),
+      stderr: "[xkit] channel=merged(ddg(direct)) elapsed=0.1s", elapsedMs: 10,
+    }),
+  });
+  const search = TOOLS.find((t) => t.name === "xkit_search");
+  const hasWarn = (env) => env.warnings.some((w) => w.includes("出口 IP 已暴露"));
+  // 无代理 + allow + (direct) 标记 → 必须警告（旧 bug：inheritedProxyFromEnv 返回对象恒真，永不警告）
+  assert.equal(hasWarn(await mk({}, {}).executeTool(search, { query: "test" })), true);
+  // 宿主代理变量 → 不报
+  assert.equal(hasWarn(await mk({}, { HTTPS_PROXY: "http://127.0.0.1:7890" }).executeTool(search, { query: "test" })), false);
+  // config proxyUrl → 不报
+  assert.equal(hasWarn(await mk({ proxyUrl: "socks5://127.0.0.1:10808" }, {}).executeTool(search, { query: "test" })), false);
+  // searchDirect=forbid → 不报
+  assert.equal(hasWarn(await mk({ searchDirect: "forbid" }, {}).executeTool(search, { query: "test" })), false);
+});
