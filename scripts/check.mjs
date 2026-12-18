@@ -18,7 +18,7 @@ for (const file of jsFiles) {
 ok(`node --check ${jsFiles.length} 个文件`);
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-if (pkg.name !== "dsh-xkit" || pkg.version !== "0.2.1" || pkg.type !== "module") fail("package.json name/version/type 不对");
+if (pkg.name !== "dsh-xkit" || pkg.version !== "0.3.0" || pkg.type !== "module") fail("package.json name/version/type 不对");
 if (pkg.engines?.dsh !== ">=0.2.2-rc.5 <0.4.0-0") fail("engines.dsh 兼容范围不对（须覆盖 0.2.2-rc.5 与 0.3.0-rc.4）");
 if (pkg.peerDependencies?.["@deepseek-ai/dsh-tools"] !== ">=0.2.2-rc.5 <0.4.0-0") fail("peer dsh-tools 兼容范围不对");
 if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("dsh.bundle.patch 缺失");
@@ -49,6 +49,9 @@ if (!pyproject.includes("package = false")) fail("pyproject 未设 package=false
 const xkitPy = readFileSync(join(root, "python/scripts/xkit.py"), "utf8");
 if (!xkitPy.includes('os.environ.get("XKIT_GROK"')) fail("xkit.py 缺 XKIT_GROK 补丁");
 if (!xkitPy.includes("XKIT_MEDIA_MAX_FILES")) fail("xkit.py 缺 media 硬配额补丁");
+if (!xkitPy.includes("_curl_ssl_args")) fail("xkit.py 缺 Windows curl 吊销补丁");
+const notice = readFileSync(join(root, "python/NOTICE"), "utf8");
+if (!notice.includes("muse-xkit v3.0.1")) fail("NOTICE 上游版本不是 v3.0.1");
 ok("python 打包与补丁");
 
 const { TOOLS } = await import(join(root, "lib/tools.js"));
@@ -65,7 +68,7 @@ ok("工具数与 schema 子集");
 // 黑名单变量只许出现在 env.js 的 FORBIDDEN 定义里，不许被设置。
 for (const file of ["index.js", ...readdirSync(join(root, "lib")).map((f) => `lib/${f}`)]) {
   const text = readFileSync(join(root, file), "utf8");
-  for (const name of ["XKIT_WEIR_CMD", "XKIT_SYNDICATION_CMD", "XKIT_SEARXNG_START_CMD", "XKIT_EXA_MCP_URL"]) {
+  for (const name of ["XKIT_WEIR_CMD", "XKIT_SYNDICATION_CMD", "XKIT_SEARXNG_START_CMD", "XKIT_EXA_MCP_URL", "XKIT_AIMLAPI", "XKIT_AIMLAPI_API_KEY", "AIMLAPI_API_KEY"]) {
     // 直写 NAME= / NAME: 与括号写法 env["NAME"]= 都算设置。
     const sets = text.match(new RegExp(`${name}\\s*[:=]|\\[\\s*["'\`]${name}["'\`]\\s*\\]\\s*=`, "g")) || [];
     if (file !== "lib/env.js" && sets.length) fail(`${file} 设置了黑名单变量 ${name}`);

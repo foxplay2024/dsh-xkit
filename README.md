@@ -3,7 +3,7 @@
 DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、关键词搜索、趋势热榜。
 不用 X 账号、不用 cookie、不用 API key，不花订阅池。
 
-底层复用 [muse-xkit](https://github.com/Jonnyhlkw/muse-xkit) v2.9.1（MIT），
+底层复用 [muse-xkit](https://github.com/Jonnyhlkw/muse-xkit) v3.0.1（MIT），
 用 [uv](https://docs.astral.sh/uv/) 管 Python 3.12。
 
 ## 平台支持
@@ -32,10 +32,10 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.2.1.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.3.0.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.2.1.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.3.0.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
@@ -84,7 +84,10 @@ dsh plugin --profile <profile名> add ./dsh-xkit-0.2.1.tgz
 | `xkit_trends` / `xkit_hot` / `xkit_watch` | X 趋势 / 中文热榜 / 关键词涨速 |
 
 返回统一信封 `{ok, command, channel, elapsedMs, truncated, data, text,
-warnings, error}`。失败看 `error.code`：`bad_input` 参数错、
+warnings, error}`（0.3.0 起底层全命令 `--json`：scrape/search 的
+posts 在 `data` 顶层；其余命令正文在 `text`，结构化字段在 `data`
+——status 的 `channels`、trends/hot 的 `items`、media 的 `media`、
+batch 的 `counts` 与 `urls`）。失败看 `error.code`：`bad_input` 参数错、
 `channels_down` 免费通道当前拿不到（稍后重试，不等于内容不存在）、
 `busy` 队列忙、`timeout` 超时、`env_missing` 运行时安装问题。
 
@@ -95,6 +98,9 @@ DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
 - 顶部状态：uv / Python 版本、出口地区、下载源；
 - **出网代理**：填 http/https/socks5 地址（留空直连），「测试连接」
   显示出口国家与延迟；账号密码只存本机、界面脱敏显示。
+  「Clash 默认端口」/「v2rayN 默认端口」预设按钮只把
+  `socks5://127.0.0.1:7890` / `socks5://127.0.0.1:10808` 填入
+  输入框（不自动保存/测试，填后可改，确认后点「保存设置」）。
   国内直连时搜索通道容易超时，配代理可明显改善；
 - **下载地区**：自动判断 / 国内镜像 / 国外官方；
 - **允许直连搜索**开关；
@@ -148,7 +154,8 @@ DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
   `searchDirect: forbid` 可禁止直连。敏感词不要搜。
 - 读帖/评论/扒账号只请求 FxEmbed（api.fxtwitter.com）与可选的自建 RSSHub。
 - 子进程环境是白名单构造，不继承 DSH 的环境变量；已登录的 Grok CLI
-  不会被调用（恒定禁用），不会花你的订阅池。
+  不会被调用（恒定禁用），不会花你的订阅池。上游 v3.0.1 新增的
+  AI/ML API 付费搜索腿恒定不启用（相关环境变量永不透传），不花钱。
 
 ## 数据目录与卸载
 

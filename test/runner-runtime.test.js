@@ -77,7 +77,7 @@ test("runtime bootstrap 单飞 + 失败冷却", async () => {
       await sleep(50);
       return { uvPath: "/bin/uv", uvVersion: "0.14.0", uvSource: "managed", region: "global", country: "US", pythonPath: "/bin/python" };
     },
-    run: async () => ({ code: 0, stdout: "ok\n[xkit] channel=fxembed elapsed=0.1s", stderr: "", elapsedMs: 10 }),
+    run: async () => ({ code: 0, stdout: JSON.stringify({ schema_version: 1, command: "read", ok: true, channel: "fxembed", elapsed_seconds: 0.1, data: { text: "ok", lines: ["ok"] } }), stderr: "[xkit] channel=fxembed elapsed=0.1s", elapsedMs: 10 }),
   });
   const read = TOOLS.find((t) => t.name === "xkit_read");
   const [a, b] = await Promise.all([

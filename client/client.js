@@ -150,6 +150,16 @@ window.__ModuleLoader__.load({
               onChange: (e) => { set('proxyUrl', e.target.value); setProxyEdited(true); },
             }),
             h('button', { style: S.btn, disabled: busy === 'test', onClick: testProxy }, busy === 'test' ? '测试中…' : '测试连接')),
+          h('div', { style: S.row },
+            h('span', { style: S.hint }, '常用预设（只填入输入框，不自动保存/测试，填后可改）：'),
+            h('button', {
+              style: S.btn,
+              onClick: () => { set('proxyUrl', 'socks5://127.0.0.1:7890'); setProxyEdited(true); },
+            }, 'Clash 默认端口'),
+            h('button', {
+              style: S.btn,
+              onClick: () => { set('proxyUrl', 'socks5://127.0.0.1:10808'); setProxyEdited(true); },
+            }, 'v2rayN 默认端口')),
           h('div', { style: S.hint }, '支持 http / https / socks5。账号密码只存本机，界面脱敏显示。国内直连时搜索通道容易超时，配代理可明显改善。')),
 
         h('div', { style: S.card },

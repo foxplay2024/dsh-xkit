@@ -37,7 +37,7 @@ test("参数钳制与 -- 防注入", () => {
 
 test("batch 只收 urls 数组走 stdin", () => {
   const built = tool("xkit_batch").build({ urls: ["https://x.com/a/status/1234567890", "12345678901"] }, ctx);
-  assert.deepEqual(built.argv, ["batch", "--delay", "0.5", "--", "-"]);
+  assert.deepEqual(built.argv, ["batch", "--json", "--delay", "0.5", "--", "-"]);
   assert.ok(built.input.includes("1234567890"));
 });
 

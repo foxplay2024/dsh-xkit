@@ -1,4 +1,4 @@
-dsh-xkit 打包的 Python 代码来自 muse-xkit v2.9.1
+dsh-xkit 打包的 Python 代码来自 muse-xkit v3.0.1
 （https://github.com/Jonnyhlkw/muse-xkit，MIT License，
 版权与许可全文见同目录 LICENSE）。
 
@@ -18,10 +18,17 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v2.9.1
    posix 上行为不变（本来就是 UTF-8）。
 
 5. Windows curl 吊销校验：新增 _curl_ssl_args()，所有 curl 调用
-   在 Windows + Schannel + curl>=7.70 时加 --ssl-revoke-best-effort。
+   （含 v3.0.1 新增 aimlapi 腿的 curl，共 8 处）在 Windows +
+   Schannel + curl>=7.70 时加 --ssl-revoke-best-effort。
    Schannel 默认查 CRL/OCSP 吊销列表，连不上就报
    CRYPT_E_REVOCATION_OFFLINE 整请求失败；best-effort 查不到时放行、
    证书链仍校验。非 Windows/老 curl 不加。
+
+6. aimlapi 付费搜索腿恒定不启用（v3.0.1 新增，默认关、按次付费，
+   需 XKIT_AIMLAPI_API_KEY 或 XKIT_AIMLAPI=1+AIMLAPI_API_KEY）：
+   不改 Python 代码，靠 Node 环境白名单——lib/env.js 把
+   XKIT_AIMLAPI / XKIT_AIMLAPI_API_KEY / AIMLAPI_API_KEY 列入
+   FORBIDDEN，永不透传/注入子进程，status 显示 SKIP。
 
 除此之外未改上游逻辑。审计结论（2026-12-18）：本体无
 fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile

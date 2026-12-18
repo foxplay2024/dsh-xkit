@@ -479,7 +479,7 @@ test("M3: 并发两个 media 下载不超配额，count 钳制 + env 注入剩�
       for (let i = 0; i < n; i++) {
         await writeFile(join(downloads, `new-${seen.length}-${i}.jpg`), "y".repeat(1024));
       }
-      return { code: 0, stdout: "ok\n[xkit] channel=fxembed elapsed=0.1s", stderr: "", elapsedMs: 50 };
+      return { code: 0, stdout: JSON.stringify({ schema_version: 1, command: "media", ok: true, channel: "fxembed", elapsed_seconds: 0.1, data: { text: "ok", lines: ["ok"], media: [] } }), stderr: "[xkit] channel=fxembed elapsed=0.1s", elapsedMs: 50 };
     },
   });
   const media = tool("xkit_media");
@@ -567,7 +567,12 @@ test("L12: xkit_status 返回 curlAvailable，缺失时 warnings 明示且只提
       uvPath: "/bin/uv", uvVersion: "0.14.0", uvSource: "managed",
       region: "global", country: "US", pythonPath: "/bin/python",
     }),
-    run: async () => ({ code: 0, stdout: "matrix\n[xkit] channel=fxembed elapsed=0.1s", stderr: "", elapsedMs: 5 }),
+    run: async ({ args }) => ({ code: 0, stderr: "[xkit] channel=health-matrix elapsed=0.1s", elapsedMs: 5,
+      stdout: JSON.stringify(args.includes("status")
+        ? { schema_version: 1, command: "status", ok: true, channel: "health-matrix", elapsed_seconds: 0.1,
+            data: { text: "OK fxembed", lines: ["OK fxembed"], channels: [{ status: "OK", channel: "fxembed", detail: "" }] } }
+        : { schema_version: 1, command: "read", ok: true, channel: "fxembed", elapsed_seconds: 0.1,
+            data: { text: "ok", lines: ["ok"] } }) }),
   });
   const status = await runtime.executeTool(tool("xkit_status"), {});
   assert.equal(status.data.curlAvailable, false);
