@@ -86,3 +86,10 @@ test("QA M3/L2：watch 串行通道口径、开关只禁索引腿", () => {
   assert.match(d, /开关只禁 DDG\/Startpage\/Tavily\/You\/Keenable/);
   assert.match(d, /Nitter、FxEmbed 搜索腿与 Exa 不受开关管/);
 });
+
+test("read/thread/batch 说明含 syndication 备用通道（0.3.4）", () => {
+  for (const name of ["xkit_read", "xkit_thread", "xkit_batch"]) {
+    assert.match(byName[name].description, /失败落 X syndication 公开通道/, name);
+  }
+  assert.doesNotMatch(byName.xkit_comments.description, /syndication/);
+});

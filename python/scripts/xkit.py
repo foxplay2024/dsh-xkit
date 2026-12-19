@@ -3,7 +3,8 @@
 
 Four capabilities, each with a fixed primary channel + fallback chain:
 
-  read      FxEmbed status (v2 -> v1) -> optional syndication helper
+  read      FxEmbed status (v2 -> v1) -> syndication CDN
+            -> optional syndication helper
             -> [fallback: read the page in a live browser]
   comments  FxEmbed /2/conversation (cursor paging, full reply list)
   scrape    FxEmbed /2/profile/<h>/statuses?with_replies=1 (cursor paging)
@@ -50,7 +51,7 @@ Four capabilities, each with a fixed primary channel + fallback chain:
   batch     read many post links from a file (or stdin with '-'),
             sequential with a delay, one failure never stops the rest
   thread    full author thread chain for one post
-            (FxEmbed conversation thread array)
+            (FxEmbed conversation thread array -> syndication walk)
   media     list photos/videos of a post or an account's recent
             posts; --download DIR saves them (host whitelist,
             50MB/file cap, existing files skipped)
@@ -93,6 +94,8 @@ Environment variables (all optional):
   XKIT_WEIR_CMD       Path to a Weir CLI compatible with
                       `x-search --query Q --max N` / `whoami`
                       (paid credits; bring your own)
+  XKIT_SYNDICATION    0 disables the built-in syndication fallback
+                      channel for read/thread (default on)
   XKIT_SYNDICATION_CMD  Path to a syndication reader invoked as
                       `<cmd> <url-or-id>` for the read fallback
   XKIT_NITTER_HOSTS   Comma-separated Nitter instance hostnames,
@@ -700,10 +703,278 @@ def print_status_full(s):
         print("    " + status_line(q).replace("\n", "\n    "))
 
 
+# ---------------- syndication fallback (local patch) ----------------
+# Local patch on top of upstream muse-xkit v3.0.1 (2026-12-19, [pi]
+# approved): read/thread fall back to X's public syndication endpoint
+# (cdn.syndication.twimg.com/tweet-result, no auth/cookies/API key)
+# when FxEmbed fails, and complete X Article / note-tweet full text
+# from the unauthenticated x.com status page. Approach borrowed from
+# nyanshiba/muse-tan x_thread (MIT, https://github.com/nyanshiba/muse-tan);
+# code below is an independent implementation in this file's idiom.
+# NOTE for the daily upstream-update watch: replay this patch after
+# every upstream muse-xkit update (same as the plugin NOTICE patches).
+# XKIT_SYNDICATION=0 disables the channel entirely.
+
+def _syndication_enabled():
+    return os.environ.get("XKIT_SYNDICATION", "1") != "0"
+
+
+def _syndication_fetch(tid):
+    """Raw syndication payload dict, or None (transport/HTTP/tombstone/
+    empty). Raises nothing; caller records the failure."""
+    if not _syndication_enabled():
+        return None
+    url = ("https://cdn.syndication.twimg.com/tweet-result"
+           f"?id={tid}&lang=en&token=x")  # token=x: as muse-tan ships it
+    try:
+        d = http_json(url, timeout=20)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or d.get("__typename") == "TweetTombstone":
+        return None
+    if not str(d.get("id_str") or "").isdigit():
+        return None
+    return d
+
+
+def _syndication_expand(text, j):
+    entities = (j or {}).get("entities") or {}
+    pairs = []
+    for e in list(entities.get("urls") or []) + list(entities.get("media") or []):
+        if isinstance(e, dict) and e.get("url") and e.get("expanded_url"):
+            pairs.append((e["url"], e["expanded_url"]))
+    out = text or ""
+    for tco, expanded in sorted(pairs, key=lambda p: -len(p[0])):
+        out = out.replace(tco, expanded)
+    return out
+
+
+def _syndication_status(j, depth=0):
+    """Map a syndication payload to the FxEmbed-shaped status dict the
+    rest of this file (print_status_full/status_line/JSON) consumes."""
+    user = j.get("user") or {}
+    photos, videos = [], []
+    for m in j.get("mediaDetails") or []:
+        if not isinstance(m, dict):
+            continue
+        if m.get("type") == "photo" and m.get("media_url_https"):
+            photos.append({"url": m["media_url_https"]})
+        elif m.get("type") in ("video", "animated_gif"):
+            variants = ((m.get("video_info") or {}).get("variants") or [])
+            mp4 = [v for v in variants if isinstance(v, dict)
+                   and v.get("content_type") == "video/mp4" and v.get("url")]
+            if mp4:
+                best = max(mp4, key=lambda v: v.get("bitrate") or 0)
+                videos.append({"url": best["url"]})
+            elif m.get("media_url_https"):
+                photos.append({"url": m["media_url_https"]})
+    s = {
+        "id": str(j.get("id_str")),
+        "text": _syndication_expand(j.get("text") or "", j),
+        "author": {"screen_name": user.get("screen_name") or "?",
+                   "name": user.get("name") or ""},
+        "created_at": j.get("created_at") or "",
+        "likes": j.get("favorite_count") if isinstance(j.get("favorite_count"), int) else 0,
+        "reposts": j.get("retweet_count") if isinstance(j.get("retweet_count"), int) else 0,
+        "replies": j.get("conversation_count") if isinstance(j.get("conversation_count"), int) else 0,
+        "bookmarks": 0,
+        "media": {"photos": photos, "videos": videos},
+        "lang": j.get("lang") or "",
+        "url": f"https://x.com/{user.get('screen_name') or 'i'}/status/{j.get('id_str')}",
+    }
+    parent = j.get("in_reply_to_status_id_str")
+    if parent:
+        s["replying_to"] = {"status": str(parent),
+                            "screen_name": j.get("in_reply_to_screen_name") or ""}
+    article = j.get("article") or {}
+    if article:
+        s["article"] = {"title": article.get("title") or "",
+                        "preview_text": article.get("preview_text") or ""}
+    if j.get("note_tweet"):
+        s["is_note_tweet"] = True
+    quoted = j.get("quoted_tweet") or {}
+    if depth == 0 and str(quoted.get("id_str") or "").isdigit():
+        s["quote"] = _syndication_status(quoted, depth=1)
+    return s
+
+
+def _x_page_html(author, tid):
+    """Unauthenticated x.com status page HTML, '' on failure. Only used
+    to complete Article/note full text and thread candidate IDs; raw
+    HTML never leaves this process."""
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", str(author or "")):
+        author = "i"
+    try:
+        status, raw = http_get(f"https://x.com/{author}/status/{tid}", timeout=25)
+    except Exception:
+        return ""
+    if status != 200:
+        return ""
+    return raw.decode("utf-8", "replace")
+
+
+def _article_full_text(page_html):
+    """Rebuild an X Article body from the page's Draft.js content_state
+    blocks (borrowed approach: nyanshiba/muse-tan, MIT)."""
+    if not page_html:
+        return None
+    for marker in ('"blocks":[', '\\"blocks\\":['):
+        idx = page_html.find(marker)
+        while idx != -1:
+            start = idx + len(marker) - 1
+            blocks = _extract_json_array(page_html, start)
+            if blocks:
+                texts = []
+                for b in blocks:
+                    if isinstance(b, dict) and isinstance(b.get("text"), str):
+                        t = b["text"].strip()
+                        if t:
+                            texts.append(t)
+                if texts and sum(len(t) for t in texts) > 200:
+                    return "\n\n".join(texts)
+            idx = page_html.find(marker, idx + 1)
+    return None
+
+
+def _extract_json_array(text, start):
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            continue
+        if c == '"':
+            in_str = True
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(text[start:i + 1])
+                except Exception:
+                    # Escaped layer (\\"blocks\\"): unescape once, retry.
+                    try:
+                        return json.loads(
+                            text[start:i + 1].replace('\\"', '"')
+                            .replace("\\\\", "\\"))
+                    except Exception:
+                        return None
+    return None
+
+
+def _note_full_text(page_html, truncated):
+    if not page_html or not truncated:
+        return None
+    unescaped = page_html.replace('\\"', '"').replace("\\\\", "\\")
+    key = re.sub(r"\s+", " ", truncated).strip()
+    key = re.sub(r"\s*https?://t\.co/\w+\s*$", "", key, flags=re.I)
+    key = re.sub(r"…\s*$", "", key).strip()[:120]
+    if not key:
+        return None
+    best = None
+    for m in re.finditer(r'"text":"((?:[^"\\]|\\.)*)"', unescaped):
+        try:
+            v = json.loads(f'"{m.group(1)}"')
+        except Exception:
+            continue
+        if isinstance(v, str) and len(v) > len(truncated) + 20 \
+                and re.sub(r"\s+", " ", v).strip().startswith(key):
+            if best is None or len(v) > len(best):
+                best = v
+    return best
+
+
+def _syndication_complete(s):
+    """Complete Article/note full text in-place from the x.com page.
+    Best-effort: failure leaves the syndication text as-is."""
+    author = (s.get("author") or {}).get("screen_name") or "i"
+    if s.get("article"):
+        full = _article_full_text(_x_page_html(author, s["id"]))
+        title = s["article"].get("title") or ""
+        if full:
+            s["text"] = (f"{title}\n\n{full}" if title else full)
+            s["article"]["full_text"] = full
+        elif s["article"].get("preview_text"):
+            s["text"] = (f"{title}\n\n{s['article']['preview_text']}"
+                         if title else s["article"]["preview_text"])
+    elif s.get("is_note_tweet") and (s.get("text") or "").rstrip().endswith("…"):
+        full = _note_full_text(_x_page_html(author, s["id"]), s["text"])
+        if full and len(full) > len(s["text"]):
+            s["text"] = full
+    return s
+
+
+def _read_syndication(tid):
+    j = _syndication_fetch(tid)
+    if j is None:
+        return None
+    return _syndication_complete(_syndication_status(j))
+
+
+def _thread_syndication(tid, count):
+    """Author thread via syndication: parent walk up, then page
+    candidate IDs down the self-reply chain. Returns [status] or []."""
+    start = _syndication_fetch(tid)
+    if start is None:
+        return []
+    posts = {str(start["id_str"]): _syndication_status(start)}
+    author = ((start.get("user") or {}).get("screen_name") or "").lower()
+    # Up: same-author parent chain.
+    cur = start
+    while len(posts) < count:
+        parent = cur.get("in_reply_to_status_id_str")
+        if not parent or str(parent) in posts:
+            break
+        pj = _syndication_fetch(str(parent))
+        if pj is None:
+            break
+        ps = _syndication_status(pj)
+        if ((ps.get("author") or {}).get("screen_name") or "").lower() != author:
+            break
+        posts[ps["id"]] = ps
+        cur = pj
+    # Down: candidate IDs from the newest known post's page.
+    for _hop in range(12):
+        if len(posts) >= count:
+            break
+        newest = max(posts, key=lambda p: (len(p), p))
+        html = _x_page_html(author, newest)
+        if not html:
+            break
+        cands = []
+        for cid in re.findall(r'\\?"rest_id\\?":\\?"(\d{19})\\?"', html) + \
+                re.findall(r"conversationthread-(\d{19})", html):
+            if cid not in posts and (len(cid), cid) > (len(newest), newest) \
+                    and cid not in cands:
+                cands.append(cid)
+        added = 0
+        for cid in sorted(cands, key=lambda p: (len(p), p)):
+            if len(posts) >= count:
+                break
+            cj = _syndication_fetch(cid)
+            if cj is None:
+                continue
+            cs = _syndication_status(cj)
+            parent = (cs.get("replying_to") or {}).get("status")
+            if ((cs.get("author") or {}).get("screen_name") or "").lower() == author \
+                    and parent in posts:
+                posts[cs["id"]] = cs
+                added += 1
+        if not added:
+            break
+    return [posts[k] for k in sorted(posts, key=lambda p: (len(p), p))]
+
+
 # ---------------- read ----------------
 
 def _read_one(tid, handle=None):
-    """Read one post via FxEmbed v2 -> v1. Returns (status, channel, errs);
+    """Read one post via FxEmbed v2 -> v1 -> syndication. Returns (status, channel, errs);
     status is None when both channels fail. Shared by read and batch."""
     errs = []
     try:
@@ -724,6 +995,10 @@ def _read_one(tid, handle=None):
         errs.append("fxembed v1: empty tweet")
     except Exception as e:
         errs.append(f"fxembed v1 failed: {str(e)[:160]}")
+    s = _read_syndication(tid)
+    if s is not None:
+        return s, "syndication", errs
+    errs.append("syndication: unavailable (403/transport/tombstone)")
     return None, None, errs
 
 
@@ -1437,6 +1712,16 @@ def cmd_thread(args):
     except Exception as e:
         print(f"[xkit] fxembed conversation failed: {str(e)[:160]}",
               file=sys.stderr)
+        chain = _thread_syndication(tid, count)
+        if chain:
+            print(f"--- thread ({len(chain)} post(s) via syndication; "
+                  "conversation channel failed) ---")
+            for i, s in enumerate(chain, 1):
+                print(f"[{i}/{len(chain)}] " + status_line(s))
+                print()
+            print(f"[xkit] channel=syndication-thread "
+                  f"elapsed={time.time()-t0:.1f}s")
+            return
         s, channel, errs = _read_one(tid, handle)
         for err in errs:
             print(f"[xkit] {err}", file=sys.stderr)
@@ -1478,6 +1763,15 @@ def cmd_thread(args):
         if parents:
             thread = list(reversed(parents)) + thread
     if not thread:
+        chain = _thread_syndication(tid, count)
+        if chain:
+            print(f"--- thread ({len(chain)} post(s) via syndication) ---")
+            for i, s in enumerate(chain, 1):
+                print(f"[{i}/{len(chain)}] " + status_line(s))
+                print()
+            print(f"[xkit] channel=syndication-thread "
+                  f"elapsed={time.time()-t0:.1f}s")
+            return
         print("[xkit] thread empty via public channels; "
               "fallback: live browser")
         print(f"[xkit] channel=none elapsed={time.time()-t0:.1f}s")

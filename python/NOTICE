@@ -38,6 +38,16 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v3.0.1
    启动参数双保险（python -I 隔离模式会忽略
    PYTHONIOENCODING/PYTHONUTF8 环境变量）。
 
+8. syndication 备用通道（2026-12-19 本地补丁，[π] 批准）：read/thread
+   在 FxEmbed 失败后落 X 公开 syndication 端点
+   （cdn.syndication.twimg.com/tweet-result，无 auth/cookie/key），
+   Article/note 全文从未登录 x.com 页面补全。思路借鉴
+   nyanshiba/muse-tan 的 x_thread（MIT，
+   https://github.com/nyanshiba/muse-tan），代码为独立实现。
+   XKIT_SYNDICATION=0 可关。机房出口常被该端点 403，家宽/代理
+   节点可用；403 时优雅失败、行为与补丁前一致。工头 muse-xkit
+   本地版同补丁，每日上游更新盯梢重放时两边一起重放。
+
 除此之外未改上游逻辑。审计结论（2026-12-18）：本体无
 fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile
 走系统临时目录）、状态/媒体写入用 mkstemp+os.replace（Windows
