@@ -18,7 +18,7 @@ for (const file of jsFiles) {
 ok(`node --check ${jsFiles.length} 个文件`);
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-if (pkg.name !== "dsh-xkit" || pkg.version !== "0.3.5" || pkg.type !== "module") fail("package.json name/version/type 不对");
+if (pkg.name !== "dsh-xkit" || pkg.version !== "0.3.6" || pkg.type !== "module") fail("package.json name/version/type 不对");
 if (pkg.engines?.dsh !== ">=0.2.2-rc.5 <0.4.0-0") fail("engines.dsh 兼容范围不对（须覆盖 0.2.2-rc.5 与 0.3.0-rc.4）");
 if (pkg.peerDependencies?.["@deepseek-ai/dsh-tools"] !== ">=0.2.2-rc.5 <0.4.0-0") fail("peer dsh-tools 兼容范围不对");
 if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("dsh.bundle.patch 缺失");

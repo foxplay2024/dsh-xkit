@@ -4,6 +4,7 @@
 Four capabilities, each with a fixed primary channel + fallback chain:
 
   read      FxEmbed status (v2 -> v1) -> syndication CDN
+            -> vxTwitter -> X oEmbed
             -> optional syndication helper
             -> [fallback: read the page in a live browser]
   comments  FxEmbed /2/conversation (cursor paging, full reply list)
@@ -51,7 +52,8 @@ Four capabilities, each with a fixed primary channel + fallback chain:
   batch     read many post links from a file (or stdin with '-'),
             sequential with a delay, one failure never stops the rest
   thread    full author thread chain for one post
-            (FxEmbed conversation thread array -> syndication walk)
+            (FxEmbed conversation thread array -> syndication walk
+            -> single-post read chain, labelled root-only)
   media     list photos/videos of a post or an account's recent
             posts; --download DIR saves them (host whitelist,
             50MB/file cap, existing files skipped)
@@ -96,6 +98,12 @@ Environment variables (all optional):
                       (paid credits; bring your own)
   XKIT_SYNDICATION    0 disables the built-in syndication fallback
                       channel for read/thread (default on)
+  XKIT_VXTWITTER      0 disables the vxTwitter read fallback
+                      (api.vxtwitter.com, default on; only the post
+                      id is sent to that public endpoint)
+  XKIT_OEMBED         0 disables the X oEmbed read fallback
+                      (publish.x.com, default on; only the post
+                      URL is sent; text may be truncated)
   XKIT_SYNDICATION_CMD  Path to a syndication reader invoked as
                       `<cmd> <url-or-id>` for the read fallback
   XKIT_NITTER_HOSTS   Comma-separated Nitter instance hostnames,
@@ -201,7 +209,7 @@ NITTER_INSTANCES = [
     "nitter.jaydenha.uk",
 ]
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
-TWEET_URL_RE = re.compile(r"(?:x|twitter)\.com/([A-Za-z0-9_]{1,20})/status/(\d{1,25})", re.I)
+TWEET_URL_RE = re.compile(r"(?:x|twitter)\.com/([A-Za-z0-9_]{1,20})/status/([0-9]{1,25})", re.I)
 
 MAX_BODY = 5_000_000  # hard cap on any HTTP response body (bytes)
 
@@ -234,7 +242,7 @@ def _curl_ssl_args():
             args = []
     _CURL_SSL_ARGS = args
     return list(args)
-_CTRL_RE = re.compile("[\\x00-\\x1f\\x7f\\u0085\\u2028\\u2029]")
+_CTRL_RE = re.compile("[\\x00-\\x1f\\x7f\\u0085\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]")
 
 
 _DELIM_RE = re.compile(r"</?\s*untrusted_post[^>]*>", re.I)
@@ -335,7 +343,8 @@ import importlib.util, sys, urllib.request, urllib.error
 spec = importlib.util.spec_from_file_location("xkit", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 url, timeout = sys.argv[2], float(sys.argv[3])
-req = urllib.request.Request(url, headers={"User-Agent": m.UA, "Accept": "*/*"})
+ua = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else m.UA
+req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "*/*"})
 try:
     status, body = m._fetch_capped(req, timeout)
 except m._TruncatedBody as e:
@@ -352,13 +361,13 @@ sys.stdout.buffer.write((str(status) + chr(10)).encode() + body)
 """
 
 
-def _fetch_via_child(url, timeout):
+def _fetch_via_child(url, timeout, ua=None):
     # Fetch in a child process so the overall deadline can actually kill a
     # slow-drip connection (a worker thread blocked in header receipt
     # cannot be ended from the caller).
     try:
         p = subprocess.run(
-            [sys.executable, "-I", "-c", _FETCH_CHILD, os.path.abspath(__file__), url, str(timeout)],
+            [sys.executable, "-I", "-c", _FETCH_CHILD, os.path.abspath(__file__), url, str(timeout), ua or ""],
             capture_output=True, timeout=timeout + 5)
     except subprocess.TimeoutExpired:
         raise TimeoutError("fetch exceeded overall deadline")
@@ -486,7 +495,7 @@ def _curl_header_config(headers):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def http_get(url, timeout=30):
+def http_get(url, timeout=30, ua=None, tor_retry=True):
     # When a Tor retry is known to be available (configured, or
     # auto-detected earlier in this process), do not let a dead
     # direct path eat the whole timeout before retrying: measured
@@ -496,8 +505,10 @@ def http_get(url, timeout=30):
     known_proxy = TOR_PROXY or _TOR_AUTOPROBE_CACHE
     direct_timeout = min(timeout, 10) if known_proxy else timeout
     try:
-        return _fetch_via_child(url, direct_timeout)
+        return _fetch_via_child(url, direct_timeout, ua=ua)
     except Exception as direct_err:
+        if not tor_retry:
+            raise
         proxy = TOR_PROXY or _tor_autoprobe()
         if not proxy:
             raise
@@ -515,7 +526,7 @@ def http_get(url, timeout=30):
         p = subprocess.run(["curl"] + _curl_ssl_args() + [ "-s", "-m", str(timeout)] + proxy_arg +
                            ["--proto", "=https", "--proto-redir", "=https",
                             "--globoff", "--max-filesize", str(MAX_BODY),
-                            "-A", UA, "-w", "\n%{http_code}", "--", url],
+                            "-A", ua or UA, "-w", "\n%{http_code}", "--", url],
                            capture_output=True, timeout=timeout + 10)
         body, _, code = p.stdout.rpartition(b"\n")
         if p.returncode != 0 or not code.strip().isdigit() or int(code) >= 400:
@@ -529,8 +540,8 @@ def http_get(url, timeout=30):
         return int(code), body
 
 
-def http_json(url, timeout=30):
-    _, raw = http_get(url, timeout)
+def http_json(url, timeout=30, ua=None, tor_retry=True):
+    _, raw = http_get(url, timeout, ua=ua, tor_retry=tor_retry)
     return json.loads(raw.decode("utf-8", "replace"))
 
 
@@ -544,7 +555,7 @@ def parse_ref(value):
     m = TWEET_URL_RE.search(value.strip())
     if m:
         return m.group(1), m.group(2)
-    if re.fullmatch(r"\d{10,25}", value.strip()):
+    if re.fullmatch(r"[0-9]{10,25}", value.strip()):
         return None, value.strip()
     return None, None
 
@@ -582,8 +593,12 @@ _COUNT_RE = re.compile(r"\d[\d.,]*[KMBkmb]?\Z")
 
 def _count(value):
     """Engagement count display: keep plain numeric forms (incl. 1.2K),
-    anything else becomes 0 so server text cannot forge stats inline."""
-    v = str(value if value is not None else "").strip()
+    anything else becomes 0 so server text cannot forge stats inline.
+    None means the channel does not provide the count: show ? rather
+    than a fake zero."""
+    if value is None:
+        return "?"
+    v = str(value).strip()
     return v if _COUNT_RE.fullmatch(v) else "0"
 
 
@@ -605,7 +620,12 @@ def _media_url(value):
     except ValueError:
         return ""
     if u.scheme == "https" and u.netloc.lower() in _MEDIA_HOSTS:
-        return _clean(v)
+        params = [(k, val) for k, val in urllib.parse.parse_qsl(
+            u.query.replace(";", "&"), keep_blank_values=True)
+            if not _sensitive_param(k)]
+        return _clean(urllib.parse.urlunparse(
+            (u.scheme, u.netloc.lower(), u.path, "",
+             urllib.parse.urlencode(params), "")))
     return ""
 
 
@@ -652,8 +672,13 @@ def _clean_external_link(link):
     params = [(k, v) for k, v in urllib.parse.parse_qsl(
         u.query.replace(";", "&"), keep_blank_values=True)
         if not _sensitive_param(k)]
+    segments = u.path.split("/")
+    for i, seg in enumerate(segments[:-1]):
+        if seg.lower() in _SENSITIVE_SEGMENTS and segments[i + 1]:
+            segments[i + 1] = "***"
     return urllib.parse.urlunparse(
-        (u.scheme, netloc, u.path, "", urllib.parse.urlencode(params), ""))
+        (u.scheme, netloc, "/".join(segments), "",
+         urllib.parse.urlencode(params), ""))
 
 
 def external_links(text, cap=10):
@@ -699,6 +724,8 @@ def print_status_full(s):
             print(f"    [video] {u}")
     for link in external_links(s.get("text")):
         print(f"    [link] {link}")
+    if s.get("_xkit_note"):
+        print(f"    [note] {_clean(s.get('_xkit_note'))}")
     q = s.get("quote")
     if q:
         print("    quoted:")
@@ -973,11 +1000,256 @@ def _thread_syndication(tid, count):
     return [posts[k] for k in sorted(posts, key=lambda p: (len(p), p))]
 
 
+# ---------------- vxTwitter / oEmbed fallbacks (local patch) ----------------
+# Local patch (2026-12-22, [pi] approved): after FxEmbed and the
+# syndication CDN, read/thread/batch fall back to two more public,
+# unauthenticated endpoints -- vxTwitter (api.vxtwitter.com, post id
+# only) and then X oEmbed (publish.x.com, post URL only). Idea
+# borrowed from the fallback ladder popularised by single-post reader
+# skills; code below is an independent implementation in this file's
+# idiom. No login, no cookies, no API key; search terms are never
+# sent to these endpoints. Both legs fail clean (return None) on
+# transport errors, HTTP errors and malformed payloads so the chain
+# simply moves on. XKIT_VXTWITTER=0 / XKIT_OEMBED=0 disable a leg.
+# Honesty notes: vxTwitter text can be truncated for long/note posts
+# and oEmbed text is routinely truncated; both say so in the output
+# instead of pretending the read is complete.
+
+def _vxtwitter_enabled():
+    return os.environ.get("XKIT_VXTWITTER", "1") != "0"
+
+
+def _oembed_enabled():
+    return os.environ.get("XKIT_OEMBED", "1") != "0"
+
+
+def _int_or_zero(value):
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return min(max(value, 0), 10 ** 12)
+    if isinstance(value, float) and value == value and abs(value) < 1e15:
+        return min(max(int(value), 0), 10 ** 12)
+    v = str(value or "").strip()
+    if re.fullmatch(r"-?[0-9]{1,15}", v):
+        return min(max(int(v), 0), 10 ** 12)
+    return 0
+
+
+def _vx_status(j, tid, depth=0):
+    """Map a vxTwitter payload to the FxEmbed-shaped status dict, or
+    None when the payload is malformed / for a different post.
+    Every field is type-checked and capped: the endpoint is a third
+    party and a malformed payload must fail the leg, never the read."""
+    if not isinstance(j, dict):
+        return None
+    jid = str(j.get("tweetID") or "")
+    if not re.fullmatch(r"[0-9]{1,25}", jid) or (depth == 0 and jid != str(tid)):
+        return None
+    text = j.get("text") if isinstance(j.get("text"), str) else ""
+    article = j.get("article") if isinstance(j.get("article"), dict) else {}
+    art_text = ""
+    for key in ("full_text", "text", "content", "body", "preview_text"):
+        v = article.get(key)
+        if isinstance(v, str) and len(v) > len(art_text):
+            art_text = v[:200_000]
+    if art_text and len(art_text) > len(text):
+        title = article.get("title") if isinstance(article.get("title"), str) else ""
+        text = f"{title[:500]}\n\n{art_text}" if title else art_text
+    screen = j.get("user_screen_name")
+    if not (isinstance(screen, str)
+            and re.fullmatch(r"[A-Za-z0-9_]{1,15}", screen)):
+        screen = "?"
+    photos, videos, seen_media = [], [], set()
+
+    def _add_media(kind, url):
+        if len(photos) + len(videos) >= 32:
+            return
+        u = _media_url(url if isinstance(url, str) else "")
+        if u and u not in seen_media:
+            seen_media.add(u)
+            (videos if kind == "video" else photos).append({"url": u})
+
+    extended = j.get("media_extended")
+    if isinstance(extended, list):
+        for m in extended[:64]:
+            if not isinstance(m, dict):
+                continue
+            kind = "video" if str(m.get("type") or "").lower() in (
+                "video", "animated_gif", "gif") else "photo"
+            _add_media(kind, m.get("url"))
+    urls = j.get("mediaURLs")
+    if isinstance(urls, list):
+        for u in urls[:64]:
+            if isinstance(u, str):
+                _add_media("video" if "video.twimg.com" in u else "photo", u)
+    if not text.strip():
+        if photos or videos:
+            text = "(无正文，纯媒体帖)"
+        else:
+            return None
+    s = {
+        "id": jid,
+        "text": text[:200_000],
+        "author": {"screen_name": screen,
+                   "name": (j.get("user_name")[:200]
+                            if isinstance(j.get("user_name"), str) else "")},
+        "created_at": (j.get("date")[:100]
+                       if isinstance(j.get("date"), str) else ""),
+        "likes": _int_or_zero(j.get("likes")),
+        "reposts": _int_or_zero(j.get("retweets")),
+        "replies": _int_or_zero(j.get("replies")),
+        "bookmarks": None,  # vxTwitter does not provide it: unknown, not 0
+        "media": {"photos": photos, "videos": videos},
+        "lang": (j.get("lang")[:20]
+                 if isinstance(j.get("lang"), str) else ""),
+        "url": f"https://x.com/{screen}/status/{jid}",
+        "_xkit_note": ("vxTwitter 回退通道：长文/note 帖正文可能截断，"
+                       "互动数为抓取时刻快照，收藏数未知"),
+    }
+    if article:
+        s["article"] = {
+            "title": (article.get("title")[:500]
+                      if isinstance(article.get("title"), str) else ""),
+            "preview_text": (article.get("preview_text")[:2000]
+                             if isinstance(article.get("preview_text"), str)
+                             else ""),
+        }
+    parent = str(j.get("replyingToID") or "")
+    if re.fullmatch(r"[0-9]{1,25}", parent):
+        s["replying_to"] = {
+            "status": parent,
+            "screen_name": (j.get("replyingTo")
+                            if isinstance(j.get("replyingTo"), str)
+                            and re.fullmatch(r"[A-Za-z0-9_]{1,15}",
+                                             j.get("replyingTo")) else ""),
+        }
+    if depth == 0:
+        quoted = j.get("qrt")
+        if isinstance(quoted, dict):
+            q = _vx_status(quoted, str(quoted.get("tweetID") or ""), depth=1)
+            if q is not None and q["id"] != jid:
+                s["quote"] = q
+    return s
+
+
+def _read_vxtwitter(tid):
+    if not _vxtwitter_enabled() or not re.fullmatch(r"[0-9]{1,25}", str(tid)):
+        return None
+    try:
+        # vxTwitter's edge 403s browser User-Agents (measured
+        # 2026-12-22); identify as a tool instead.
+        d = http_json(f"https://api.vxtwitter.com/Twitter/status/{tid}",
+                      timeout=15, tor_retry=False,
+                      ua="muse-xkit/3.0 "
+                         "(+https://github.com/foxplay2024/muse-xkit)")
+        return _vx_status(d, tid)
+    except Exception:
+        return None
+
+
+class _OEmbedParser(__import__("html.parser", fromlist=["HTMLParser"]).HTMLParser):
+    """Collect text of the first <p> in oEmbed html. Streaming parser:
+    no regex backtracking on hostile markup, <script> content and
+    later <p> blocks are ignored, link targets are kept as text."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.in_p, self.done = [], False, False
+
+    def handle_starttag(self, tag, attrs):
+        if self.done:
+            return
+        if tag == "p" and not self.in_p:
+            self.in_p = True
+        elif self.in_p and tag == "br":
+            self.parts.append("\n")
+        elif self.in_p and tag == "a":
+            href = dict(attrs).get("href") or ""
+            if href.startswith(("http://", "https://")):
+                self.parts.append(f" {href} ")
+
+    def handle_endtag(self, tag):
+        if tag == "p" and self.in_p:
+            self.in_p, self.done = False, True
+
+    def handle_data(self, data):
+        if self.in_p and not self.done:
+            self.parts.append(data)
+
+
+def _oembed_text(html_text):
+    """Post text out of an oEmbed html blockquote (first <p> only).
+    Input is capped before parsing; the attribution line and the
+    widgets <script> never enter the output."""
+    if not isinstance(html_text, str) or not html_text:
+        return ""
+    parser = _OEmbedParser()
+    try:
+        parser.feed(html_text[:65536])
+        parser.close()
+    except Exception:
+        return ""
+    return re.sub(r"[ \t]+", " ", "".join(parser.parts)).strip()
+
+
+def _read_oembed(tid, handle=None):
+    if not _oembed_enabled() or not re.fullmatch(r"[0-9]{1,25}", str(tid)):
+        return None
+    author = handle if (isinstance(handle, str)
+                        and re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle)) else "i"
+    post_url = f"https://x.com/{author}/status/{tid}"
+    url = ("https://publish.x.com/oembed?url="
+           + urllib.parse.quote(post_url, safe=""))
+    try:
+        d = http_json(url, timeout=15, tor_retry=False)
+        if not isinstance(d, dict):
+            return None
+        # Identity check: a response naming a different status id is
+        # not this post, whatever its html says.
+        resp_url = str(d.get("url") or "")
+        m = re.search(r"/status/([0-9]{1,25})(?:[/?#]|$)", resp_url)
+        if resp_url and (not m or m.group(1) != str(tid)):
+            return None
+        text = _oembed_text(d.get("html"))
+        if not text:
+            return None
+        screen = "?"
+        try:
+            au = urllib.parse.urlparse(str(d.get("author_url") or ""))
+            if au.scheme == "https" and (au.hostname or "").lower() in (
+                    "x.com", "www.x.com", "twitter.com", "www.twitter.com"):
+                seg = au.path.strip("/").split("/")[0]
+                if re.fullmatch(r"[A-Za-z0-9_]{1,15}", seg):
+                    screen = seg
+        except ValueError:
+            screen = "?"
+        return {
+            "id": str(tid),
+            "text": text[:200_000],
+            "author": {"screen_name": screen,
+                       "name": (d.get("author_name")[:200]
+                                if isinstance(d.get("author_name"), str)
+                                else "")},
+            "created_at": "",
+            "likes": None, "reposts": None, "replies": None,
+            "bookmarks": None,
+            "media": {"photos": [], "videos": []},
+            "lang": "",
+            "url": f"https://x.com/{screen}/status/{tid}",
+            "_xkit_note": ("oEmbed 回退通道：正文可能截断，互动数据与"
+                           "媒体列表未知；要全文请换通道或开浏览器"),
+        }
+    except Exception:
+        return None
+
+
 # ---------------- read ----------------
 
 def _read_one(tid, handle=None):
-    """Read one post via FxEmbed v2 -> v1 -> syndication. Returns (status, channel, errs);
-    status is None when both channels fail. Shared by read and batch."""
+    """Read one post via FxEmbed v2 -> v1 -> syndication -> vxTwitter
+    -> oEmbed. Returns (status, channel, errs); status is None when
+    every channel fails. Shared by read, batch and thread fallback."""
     errs = []
     try:
         d = http_json(f"{FX2}/status/{tid}")
@@ -997,10 +1269,23 @@ def _read_one(tid, handle=None):
         errs.append("fxembed v1: empty tweet")
     except Exception as e:
         errs.append(f"fxembed v1 failed: {str(e)[:160]}")
-    s = _read_syndication(tid)
-    if s is not None:
-        return s, "syndication", errs
-    errs.append("syndication: unavailable (403/transport/tombstone)")
+    for leg, fn, enabled in (
+            ("syndication", lambda: _read_syndication(tid),
+             _syndication_enabled()),
+            ("vxtwitter", lambda: _read_vxtwitter(tid),
+             _vxtwitter_enabled()),
+            ("oembed", lambda: _read_oembed(tid, handle),
+             _oembed_enabled())):
+        if not enabled:
+            errs.append(f"{leg}: disabled by env switch")
+            continue
+        try:
+            s = fn()
+        except Exception:
+            s = None  # a malformed payload fails the leg, never the read
+        if s is not None:
+            return s, leg, errs
+        errs.append(f"{leg}: unavailable (403/transport/malformed)")
     return None, None, errs
 
 
@@ -1745,6 +2030,7 @@ def cmd_thread(args):
     # post, so walk replying_to parents (same author only) to reach
     # the true thread head.
     walked = False
+    walk_incomplete = False
     if thread:
         author = ((thread[0].get("author") or {}).get("screen_name")
                   or "").lower()
@@ -1757,6 +2043,12 @@ def cmd_thread(args):
                 break
             parent, _ch, _errs = _read_one(pid, author)
             if parent is None:
+                walk_incomplete = True
+                break
+            if (_sid(parent.get("id")) != pid
+                    or ((parent.get("author") or {}).get("screen_name")
+                        or "").lower() != author):
+                walk_incomplete = True
                 break
             parents.append(parent)
             seen.add(pid)
@@ -1774,12 +2066,23 @@ def cmd_thread(args):
             print(f"[xkit] channel=syndication-thread "
                   f"elapsed={time.time()-t0:.1f}s")
             return
+        s, channel, errs = _read_one(tid, handle)
+        for err in errs:
+            print(f"[xkit] {err}", file=sys.stderr)
+        if s is not None:
+            print("--- thread (1 post; conversation channel empty, "
+                  "root only, not the full thread) ---")
+            print_status_full(s)
+            print(f"[xkit] channel={channel} elapsed={time.time()-t0:.1f}s")
+            return
         print("[xkit] thread empty via public channels; "
               "fallback: live browser")
         print(f"[xkit] channel=none elapsed={time.time()-t0:.1f}s")
         sys.exit(3)
     shown = thread[:count]
     note = "" if len(thread) > 1 else "; single post, no thread chain"
+    if walk_incomplete:
+        note += "; parent walk stopped early, thread may be incomplete"
     print(f"--- thread ({len(shown)} of {len(thread)} shown{note}) ---")
     for i, s in enumerate(shown, 1):
         print(f"[{i}/{len(shown)}] " + status_line(s))
@@ -1932,7 +2235,14 @@ def cmd_media(args):
         for kind, u in _status_media(s):
             items.append((_sid(s.get("id")), kind, u))
     if not items:
-        print("(no photos/videos found)")
+        notes = {s.get("_xkit_note") for s in posts if s.get("_xkit_note")}
+        if channel == "oembed":
+            print("(media unknown: oEmbed channel has no media list; "
+                  "this does not mean the post has no media)")
+        else:
+            print("(no photos/videos found)")
+        for note in sorted(notes):
+            print(f"    [note] {_clean(note)}")
         print(f"[xkit] channel={channel} elapsed={time.time()-t0:.1f}s")
         return
     print(f"--- media ({len(items)} item(s) from {len(posts)} post(s)) ---")
@@ -5073,6 +5383,18 @@ def cmd_status(args):
     probe("fxembed-statuses", fx("/profile/jack/statuses?count=1&with_replies=1"))
     probe("fxembed-profile", fx("/profile/jack"))
     probe("fxembed-search", fx("/search?q=test&count=1"))
+    def vx_probe():
+        if not _vxtwitter_enabled():
+            return False, "disabled (XKIT_VXTWITTER=0)"
+        s = _read_vxtwitter("20")
+        return s is not None, "api.vxtwitter.com read fallback"
+    probe("vxtwitter-read", vx_probe)
+    def oembed_probe():
+        if not _oembed_enabled():
+            return False, "disabled (XKIT_OEMBED=0)"
+        s = _read_oembed("20", "jack")
+        return s is not None, "publish.x.com oEmbed read fallback"
+    probe("oembed-read", oembed_probe)
     def nit():
         posts, host = search_nitter("bitcoin", 3)
         return bool(posts), f"{host}: {len(posts)} tweets" if posts else "no instance answered"
@@ -5223,7 +5545,10 @@ def _structured_data(command, text):
     urls=[]
     for u in _LINK_RE.findall(text):
         u=u.rstrip(".,;:!?")
-        if u not in urls: urls.append(u)
+        m=re.match(r"https://(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/([0-9]{1,25})",u)
+        clean=(f"https://x.com/{m.group(1)}/status/{m.group(2)}" if m
+               else _clean_external_link(u))
+        if clean and clean not in urls: urls.append(clean)
     if urls: data["urls"]=urls
     return data
 

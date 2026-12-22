@@ -64,3 +64,10 @@ fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile
 同卷原子替换成立）、os.chmod 0o600 在 Windows 为近似语义不报错、
 curl 调用走 PATH（Windows 自带 curl.exe 在 System32，受控 PATH
 已包含）。升级上游版本时需重放以上补丁并更新本文件。
+
+10. read 回退链加 vxTwitter（api.vxtwitter.com，只发帖子 id，工具 UA）
+    与 X oEmbed（publish.x.com，只发帖子 URL）两腿，2026-12-22；
+    思路借鉴单帖阅读技能的回退梯，代码独立实现；正文可能截断并标注，
+    未知计数显示 ?，XKIT_VXTWITTER=0 / XKIT_OEMBED=0 可关。同步 QA
+    修复：畸形媒体字段不崩链、oEmbed 身份校验与流式解析、JSON
+    urls 清洗、媒体/计数封顶。

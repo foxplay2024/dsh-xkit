@@ -33,7 +33,7 @@ busy 等一等、timeout 减小范围重试、env_missing 是运行时安装问�
   搜索词发往多个公开搜索服务（Nitter/DDG/Startpage/Tavily/You/Exa），
   索引非实时；用户搜敏感词前提醒一句。warnings 里出现直连提示时转告
   用户，并指设置页「允许直连搜索」开关（config searchDirect=forbid）。
-- 读帖/评论/整串/批量/扒账号/资料/粉丝关注/媒体只走 FxEmbed
+- 读帖/整串/批量走 FxEmbed，失败回退 syndication→vxTwitter（只发帖子 id）→X oEmbed（只发帖子 URL，正文可能截断并标注）；评论/扒账号/资料/粉丝关注/媒体只走 FxEmbed
   （scrape 另有可选自建 RSSHub 兜底），trends 走榜单页、hot 走
   newsnow：这些非搜索工具不走搜索腿、不涉及 Tor 与直连搜索开关，
   汇报时不要套搜索直连/出口 IP 警告。xkit_status 会用固定探针词

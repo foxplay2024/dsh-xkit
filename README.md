@@ -32,10 +32,10 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.3.5.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.3.6.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.3.5.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.3.6.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
@@ -153,7 +153,7 @@ DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
   索引类通道非实时。无 Tor 时部分通道直连，出口 IP 会暴露给上述
   服务，返回 warnings 会明示；关设置页「允许直连搜索」开关
   （`searchDirect: forbid`）可禁止直连。敏感词不要搜。
-- 读帖/整串/批量请求 FxEmbed，失败落 X syndication 公开通道；评论/扒账号/资料/粉丝关注/媒体只请求 FxEmbed
+- 读帖/整串/批量请求 FxEmbed，失败落 X syndication 公开通道，再不行回退 vxTwitter（只把帖子 id 发给 api.vxtwitter.com 公开端点）与 X oEmbed（只把帖子 URL 发给 publish.x.com，正文可能截断并标注）；搜索词不外发给这两腿，XKIT_VXTWITTER=0 / XKIT_OEMBED=0 可关；评论/扒账号/资料/粉丝关注/媒体只请求 FxEmbed
   （api.fxtwitter.com，scrape 另有可选的自建 RSSHub 兜底），
   `xkit_trends` 请求榜单页、`xkit_hot` 请求 newsnow：这些非搜索
   工具不走搜索腿、不涉及 Tor 与直连搜索开关。`xkit_status` 会用
