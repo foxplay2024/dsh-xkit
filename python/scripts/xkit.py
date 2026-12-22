@@ -21,8 +21,8 @@ Four capabilities, each with a fixed primary channel + fallback chain:
             include_domains=x.com) || You.com keyless MCP search
             (free, no key) || Exa hosted MCP semantic index via
             Nitter-mirror status pages (free, anonymous rate limit)
-            || optional Keenable search API (opt-in, off unless
-            XKIT_KEENABLE=1 or XKIT_KEENABLE_API_KEY is set)
+            || Keenable search API (keyless public endpoint by
+            default; XKIT_KEENABLE=0 disables)
             || optional AI/ML API Toolbox web search (opt-in, paid
             per run, off unless XKIT_AIMLAPI_API_KEY is set)
             -> FxEmbed /2/search
@@ -121,10 +121,12 @@ Environment variables (all optional):
   XKIT_TAVILY_API_KEY Tavily API key (optional; keyless mode is the
                       default and needs no key)
   XKIT_YOU            0 disables the You.com keyless search leg
-  XKIT_KEENABLE       1 enables the optional Keenable search leg
-                      (off by default; keyless, rate-limited per IP)
-  XKIT_KEENABLE_API_KEY Keenable API key (optional; also enables the
-                      leg and switches it to the keyed endpoint)
+  XKIT_KEENABLE       0 disables the Keenable search leg (on by
+                      default, keyless public endpoint, rate-limited
+                      per IP; queries go to Keenable, a public
+                      search service -- keep sensitive terms out)
+  XKIT_KEENABLE_API_KEY Keenable API key (optional; switches the leg
+                      to the keyed endpoint)
   XKIT_AIMLAPI_API_KEY AI/ML API key: enables the optional AI/ML API
                       Toolbox search leg (off by default; paid per
                       run, direct HTTPS to tools.aimlapi.com only)
@@ -3833,15 +3835,18 @@ def search_you(query, count):
     return [], "fail"
 
 
-# ---------------- Keenable leg (optional, opt-in) ----------------
+# ---------------- Keenable leg (on by default) ----------------
 # Keenable's search API has a keyless endpoint (POST
 # https://api.keenable.ai/v1/search/public, rate-limited per egress IP,
 # needs an X-Keenable-Title app header) and a keyed one (/v1/search with
 # X-API-Key). An inline site:x.com filter returns x.com status and
 # article URLs with snippets (measured 2026-12-14, direct: "site:x.com
 # claude code" -> 10/10 x.com URLs, 5 status + 5 article; a Chinese
-# query -> 9/10 status URLs). Off unless XKIT_KEENABLE=1 or
-# XKIT_KEENABLE_API_KEY is set, so default runs never contact it.
+# query -> 9/10 status URLs). On by default since 2026-12-22
+# (local patch, owner-approved): the other index legs all failed at
+# once that day while Keenable answered in ~1s. Set
+# XKIT_KEENABLE=0 to disable; queries go to Keenable, a public
+# search service, same caution as the other index legs.
 # Routed like the Tavily/You legs (Tor first, direct fallback).
 # Keenable logs queries, results, IP and user agent on its default
 # data policy (https://docs.keenable.ai/data-privacy).
@@ -3851,12 +3856,11 @@ _KEENABLE_KEYED_URL = "https://api.keenable.ai/v1/search"
 
 
 def _keenable_enabled():
-    return (os.environ.get("XKIT_KEENABLE", "0") == "1"
-            or bool(os.environ.get("XKIT_KEENABLE_API_KEY", "")))
+    return os.environ.get("XKIT_KEENABLE", "1") != "0"
 
 
 def search_keenable(query, count):
-    """Optional Keenable search leg. Returns (posts, status).
+    """Keenable search leg (default on). Returns (posts, status).
 
     status: ok / empty / nostatus / 429 / fail / off. Never raises.
     """
@@ -4284,8 +4288,8 @@ def cmd_search(args):
     # Legs run in parallel (2026-12-11): Nitter full-match wins for
     # freshness/stats; the index legs (SearXNG, DDG, Startpage,
     # Tavily, You, Exa) add coverage the guest index misses. Results
-    # merge by priority bucket [nitter-full] > [searxng] > [ddg] >
-    # [startpage] > [tavily] > [you] > [keenable, opt-in]
+    # merge by priority bucket [nitter-full] > [keenable] >
+    # [searxng] > [ddg] > [startpage] > [tavily] > [you]
     # > [aimlapi, opt-in] > [exa]
     # > [nitter-partial]
     # (Startpage right after DDG: measured 23/24 unique ids on page 1
@@ -4380,8 +4384,8 @@ def cmd_search(args):
             fx["posts"], fx["status"] = [], "fail"
         fx_done.set()
 
-    # The optional Keenable / AI/ML API legs only join the wait set when
-    # enabled, so default runs keep exactly the same timing as before.
+    # Keenable (default on) and the opt-in AI/ML API leg only join
+    # the wait set when enabled.
     index_events = [sx_done, ex_done, dd_done, sp_done, tv_done, yu_done]
     if kn_on:
         index_events.append(kn_done)
@@ -4431,6 +4435,13 @@ def cmd_search(args):
     if nt.get("posts") and nt.get("full"):
         buckets.append(nt["posts"])
         leg_notes.append(f"nitter({nt['host']},{nt['mode']})={len(nt['posts'])}")
+    if kn.get("posts"):
+        buckets.append(kn["posts"])
+        leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}={len(kn['posts'])}")
+    elif kn.get("status") in ("429", "nostatus", "fail", "empty"):
+        leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}({kn['status']})")
+    elif kn_on and not kn_done.is_set():
+        leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}(timeout)")
     if sx.get("posts"):
         buckets.append(sx["posts"])
         lang = _SEARXNG_LANG[detect_lang(args.query)]
@@ -4464,13 +4475,6 @@ def cmd_search(args):
         leg_notes.append(f"{_leg_label('you', _ddg_tor_addr())}({yu['status']})")
     elif not yu_done.is_set():
         leg_notes.append(f"{_leg_label('you', _ddg_tor_addr())}(timeout)")
-    if kn.get("posts"):
-        buckets.append(kn["posts"])
-        leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}={len(kn['posts'])}")
-    elif kn.get("status") in ("429", "nostatus", "fail", "empty"):
-        leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}({kn['status']})")
-    elif kn_on and not kn_done.is_set():
-        leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}(timeout)")
     if am.get("posts"):
         buckets.append(am["posts"])
         leg_notes.append(f"aimlapi={len(am['posts'])}")
@@ -5124,7 +5128,7 @@ def cmd_status(args):
                                  else f"leg status={st}")
         probe("keenable-search", keenable_probe)
     else:
-        jobs.append((None, "SKIP keenable-search          XKIT_KEENABLE not set (optional channel)"))
+        jobs.append((None, "SKIP keenable-search          disabled (XKIT_KEENABLE=0)"))
     if _aimlapi_enabled():
         def aimlapi_probe():
             posts, st = search_aimlapi("AI agents", 3)

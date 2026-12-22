@@ -48,6 +48,16 @@ dsh-xkit 打包的 Python 代码来自 muse-xkit v3.0.1
    节点可用；403 时优雅失败、行为与补丁前一致。工头 muse-xkit
    本地版同补丁，每日上游更新盯梢重放时两边一起重放。
 
+
+9. Keenable 搜索腿默认开（2026-12-22 本地补丁，[π] 批准）：
+   上游默认关（XKIT_KEENABLE=1 或设 key 才启用）；改为默认走
+   免 key 公共端点 /v1/search/public（X-Keenable-Title 头，
+   按出口 IP 限流 1,000 次/小时），XKIT_KEENABLE=0 可关，
+   设 XKIT_KEENABLE_API_KEY 改走带 key 端点。合并桶位前移至
+   [nitter-full] 之后。起因：2026-12-22 其余索引腿全挂时
+   Keenable 为唯一活腿。搜索词发往 Keenable 公开搜索服务，
+   敏感词慎用（工具说明已同步）。
+
 除此之外未改上游逻辑。审计结论（2026-12-18）：本体无
 fcntl/termios/os.fork/signal 语义依赖、无 /tmp 硬编码（tempfile
 走系统临时目录）、状态/媒体写入用 mkstemp+os.replace（Windows

@@ -32,10 +32,10 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.3.4.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.3.5.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.3.4.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.3.5.tgz
 ```
 
 装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
