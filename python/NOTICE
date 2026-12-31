@@ -71,3 +71,12 @@ curl 调用走 PATH（Windows 自带 curl.exe 在 System32，受控 PATH
     未知计数显示 ?，XKIT_VXTWITTER=0 / XKIT_OEMBED=0 可关。同步 QA
     修复：畸形媒体字段不崩链、oEmbed 身份校验与流式解析、JSON
     urls 清洗、媒体/计数封顶。
+
+11. 同步上游 72602c6..2a98135（2026-12-31）：Parallel 免 Key 搜索腿
+    默认开（search.parallel.ai 匿名 MCP，只发公开搜索词，
+    XKIT_PARALLEL=0 可关，经 _tor_curl_post 受 XKIT_SEARCH_DIRECT
+    管辖）、batch 有界并发默认 4、scrape Nitter 时间线回退腿+
+    实例失败降级、XKIT_PROXY_FIRST 可选、搜索去重键归一/热度
+    时间戳回退/腿错误标签、截断重试、search-users 早停修复。
+    隐私说明已加 Parallel。_fetch_via_proxy 带 _curl_ssl_args
+    补丁（Windows Schannel）。

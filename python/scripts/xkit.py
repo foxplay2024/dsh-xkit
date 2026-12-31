@@ -50,7 +50,9 @@ Four capabilities, each with a fixed primary channel + fallback chain:
   followers FxEmbed /2/profile/<h>/followers (cursor paging);
   following same for /following; upstream gaps fail loud
   batch     read many post links from a file (or stdin with '-'),
-            sequential with a delay, one failure never stops the rest
+            bounded-concurrent (default 4, --concurrency 1 = sequential
+            with --delay pacing), output in input order, one failure
+            never stops the rest
   thread    full author thread chain for one post
             (FxEmbed conversation thread array -> syndication walk
             -> single-post read chain, labelled root-only)
@@ -90,9 +92,12 @@ Environment variables (all optional):
                       local Tor at 127.0.0.1:9050 is auto-detected
                       for that retry (stderr notes the channel);
                       XKIT_TOR_AUTOPROBE=0 disables detection
-  XKIT_STATUS_PROBE_CAP  per-probe deadline for `status` in seconds
-                      (default 20; a probe still running at the cap
-                      is reported DOWN instead of waited on; 0 = no cap)
+  XKIT_STATUS_PROBE_CAP  deadline for `status` probes in seconds
+                      (default 40; a probe still running at the cap
+                      is reported SLOW, not DOWN; 0 = no cap)
+  XKIT_STATUS_PROBE_CONCURRENCY  max probes at once (default 6)
+  XKIT_BATCH_CONCURRENCY  max batch reads at once (default 4, clamp
+                      1..12; 1 = sequential with --delay pacing)
   XKIT_WEIR_CMD       Path to a Weir CLI compatible with
                       `x-search --query Q --max N` / `whoami`
                       (paid credits; bring your own)
@@ -111,6 +116,17 @@ Environment variables (all optional):
                       disables pool auto-refresh: the list is pinned)
   XKIT_NITTER_REFRESH 0 disables Nitter pool auto-refresh (built-in
                       pool only)
+  XKIT_SCRAPE_NITTER  0 disables the Nitter user-timeline scrape
+                      fallback (after FxEmbed and RSSHub)
+  XKIT_NITTER_BENCH_S seconds a Nitter instance that just failed at
+                      host level (0/403/429/5xx) is demoted to the
+                      back of the fallback queue (default 120;
+                      0 disables demotion; still tried, only
+                      reordered)
+  XKIT_PROXY_FIRST    1 tries the configured/auto-detected Tor
+                      proxy before the direct fetch in http_get
+                      (default 0: direct first, proxy retry; use
+                      when the direct path is dead or unwanted)
   XKIT_DDG            0 disables the DuckDuckGo html search leg
   XKIT_DDG_TOR        Tor SOCKS address for the DDG/Tavily/You legs
                       (default: XKIT_TOR_PROXY or 127.0.0.1:9050;
@@ -495,6 +511,29 @@ def _curl_header_config(headers):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def _fetch_via_proxy(url, timeout, proxy, ua=None):
+    """One fetch through the SOCKS5 proxy; raises on any failure.
+
+    Random SOCKS isolation credentials land the attempt on a fresh
+    Tor circuit: upstream 404/403 bursts are often exit-IP-shaped
+    (measured 2026-12-12: FxEmbed statuses 404 on one exit, 200 on
+    another)."""
+    if "://" in proxy:
+        proxy_arg = ["--proxy", proxy]
+    else:
+        proxy_arg = ["--proxy", f"socks5h://{os.urandom(4).hex()}:x@{proxy}"]
+    p = subprocess.run(["curl"] + _curl_ssl_args() + ["-s", "-m", str(timeout)] + proxy_arg +
+                       ["--proto", "=https", "--proto-redir", "=https",
+                        "--globoff", "--max-filesize", str(MAX_BODY),
+                        "-A", ua or UA, "-w", "\n%{http_code}", "--", url],
+                       capture_output=True, timeout=timeout + 10)
+    body, _, code = p.stdout.rpartition(b"\n")
+    if p.returncode != 0 or not code.strip().isdigit() or int(code) >= 400:
+        raise OSError(f"proxy fetch failed (curl rc={p.returncode}, "
+                      f"http={code.strip().decode('utf-8', 'replace') or '?'})")
+    return int(code), body
+
+
 def http_get(url, timeout=30, ua=None, tor_retry=True):
     # When a Tor retry is known to be available (configured, or
     # auto-detected earlier in this process), do not let a dead
@@ -503,6 +542,17 @@ def http_get(url, timeout=30, ua=None, tor_retry=True):
     # to the deadline, and status probes were capped DOWN while
     # the Tor retry would have succeeded seconds later.
     known_proxy = TOR_PROXY or _TOR_AUTOPROBE_CACHE
+    if tor_retry and os.environ.get("XKIT_PROXY_FIRST", "0") == "1" and known_proxy:
+        # Opt-in proxy-first: when the direct path is dead or
+        # unwanted, do not spend a direct attempt (and its wait)
+        # before every fetch. Proxy failure falls back to the
+        # direct path, so output semantics are unchanged.
+        try:
+            return _fetch_via_proxy(url, timeout, known_proxy, ua=ua)
+        except Exception:
+            print("[xkit] proxy-first fetch failed; falling back to "
+                  "direct", file=sys.stderr)
+            return _fetch_via_child(url, timeout, ua=ua)
     direct_timeout = min(timeout, 10) if known_proxy else timeout
     try:
         return _fetch_via_child(url, direct_timeout, ua=ua)
@@ -515,21 +565,10 @@ def http_get(url, timeout=30, ua=None, tor_retry=True):
         # One retry through the SOCKS5 proxy (configured via
         # XKIT_TOR_PROXY, or a local Tor auto-detected at
         # 127.0.0.1:9050), useful when the direct egress path is
-        # flaky. Random SOCKS isolation credentials land the retry
-        # on a fresh Tor circuit: upstream 404/403 bursts are often
-        # exit-IP-shaped (measured 2026-12-12: FxEmbed statuses 404
-        # on one exit, 200 on another).
-        if "://" in proxy:
-            proxy_arg = ["--proxy", proxy]
-        else:
-            proxy_arg = ["--proxy", f"socks5h://{os.urandom(4).hex()}:x@{proxy}"]
-        p = subprocess.run(["curl"] + _curl_ssl_args() + [ "-s", "-m", str(timeout)] + proxy_arg +
-                           ["--proto", "=https", "--proto-redir", "=https",
-                            "--globoff", "--max-filesize", str(MAX_BODY),
-                            "-A", ua or UA, "-w", "\n%{http_code}", "--", url],
-                           capture_output=True, timeout=timeout + 10)
-        body, _, code = p.stdout.rpartition(b"\n")
-        if p.returncode != 0 or not code.strip().isdigit() or int(code) >= 400:
+        # flaky.
+        try:
+            code, body = _fetch_via_proxy(url, timeout, proxy, ua=ua)
+        except Exception:
             # Re-raise the direct error (a _TruncatedBody keeps its
             # partial bytes for callers that can salvage).
             raise direct_err
@@ -537,7 +576,7 @@ def http_get(url, timeout=30, ua=None, tor_retry=True):
             "auto-detected local Tor 127.0.0.1:9050"
         print(f"[xkit] direct fetch failed; retried via Tor ({via})",
               file=sys.stderr)
-        return int(code), body
+        return code, body
 
 
 def http_json(url, timeout=30, ua=None, tor_retry=True):
@@ -1246,13 +1285,31 @@ def _read_oembed(tid, handle=None):
 
 # ---------------- read ----------------
 
+def _http_json_retry_truncated(url, timeout=30, attempts=2, backoff=0.35):
+    """Retry a truncated body once on the same leg before falling through.
+
+    Measured 2026-12-29 (issue #15): a ~42KB single-post FxEmbed JSON
+    dropped mid-transfer with a moving cut point (39279/42550, then
+    17775/42551). The body cannot be salvaged like a statuses page, so
+    a short-backoff retry on the same channel is the cheapest recovery;
+    other errors are left unchanged for the existing channel fallback.
+    """
+    for i in range(attempts):
+        try:
+            return http_json(url, timeout)
+        except _TruncatedBody:
+            if i + 1 == attempts:
+                raise
+            time.sleep(backoff * (i + 1))
+
+
 def _read_one(tid, handle=None):
     """Read one post via FxEmbed v2 -> v1 -> syndication -> vxTwitter
     -> oEmbed. Returns (status, channel, errs); status is None when
     every channel fails. Shared by read, batch and thread fallback."""
     errs = []
     try:
-        d = http_json(f"{FX2}/status/{tid}")
+        d = _http_json_retry_truncated(f"{FX2}/status/{tid}")
         s = d.get("status") or {}
         if s.get("text") is not None:
             return s, "fxembed-v2-status", errs
@@ -1260,7 +1317,7 @@ def _read_one(tid, handle=None):
     except Exception as e:
         errs.append(f"fxembed v2 status failed: {str(e)[:160]}")
     try:
-        d = http_json(f"{FX1}/status/{tid}")
+        d = _http_json_retry_truncated(f"{FX1}/status/{tid}")
         s = d.get("tweet") or {}
         if s:
             s = dict(s)
@@ -1734,6 +1791,89 @@ def scrape_rsshub(handle, count):
 
 
 
+_NITTER_BENCH = {}          # host -> demoted-until epoch (host-level fail)
+_NITTER_BENCH_LOCK = _threading.Lock()
+
+
+def _nitter_bench_ttl():
+    try:
+        return max(0, min(3600, int(os.environ.get(
+            "XKIT_NITTER_BENCH_S", "120"))))
+    except ValueError:
+        return 120
+
+
+def _nitter_bench_order(hosts):
+    """Recently host-failed instances go to the back of the queue.
+
+    Demoted hosts are still tried (reorder only, never dropped):
+    one dead instance should not eat its full timeout ahead of a
+    live one for every account in a batch. 404 / 200-empty are
+    account-level answers and never demote (see _nitter_bench_note).
+    """
+    ttl = _nitter_bench_ttl()
+    if ttl <= 0:
+        return list(hosts)
+    now = time.time()
+    with _NITTER_BENCH_LOCK:
+        return ([h for h in hosts if _NITTER_BENCH.get(h, 0) <= now] +
+                [h for h in hosts if _NITTER_BENCH.get(h, 0) > now])
+
+
+def _nitter_bench_note(host, code):
+    if _nitter_bench_ttl() <= 0:
+        return
+    with _NITTER_BENCH_LOCK:
+        if code == 200:
+            _NITTER_BENCH.pop(host, None)
+        elif code == 0 or code in (403, 429) or code >= 500:
+            _NITTER_BENCH[host] = time.time() + _nitter_bench_ttl()
+
+
+def scrape_nitter(handle, count):
+    """Nitter user-timeline fallback for scrape (best effort).
+
+    Tries pool-ordered instances (bench-demoted ones last) until
+    one yields own-handle posts; each host is bounded so a dead
+    instance cannot stack minutes. Returns (posts, host_or_None)
+    with posts in the scrape shape."""
+    if os.environ.get("XKIT_SCRAPE_NITTER", "1") == "0":
+        return [], None
+    try:
+        hosts = _nitter_pool_ordered()[:6]
+    except Exception:
+        hosts = list(NITTER_INSTANCES)[:6]
+    for host in _nitter_bench_order(
+            [h for h in hosts if _valid_nitter_host(h)]):
+        if not _host_is_public(host):
+            continue
+        code, text = _curl_get(f"https://{host}/{handle}",
+                               timeout=15, tor_timeout=15)
+        _nitter_bench_note(host, code)
+        if code != 200 or not text:
+            continue
+        posts = []
+        for p in _parse_nitter_search(text):
+            if (p.get("handle") or "").lower() != handle.lower():
+                continue
+            stats = p.get("stats") or {}
+            posts.append({
+                "id": p.get("id", ""), "url": p.get("url", ""),
+                "text": p.get("text", ""),
+                "created_at": p.get("date", ""),
+                "author": {"screen_name": handle},
+                "likes": stats.get("likes", "0"),
+                "reposts": stats.get("reposts", "0"),
+                "replies": stats.get("replies", "0"),
+                "bookmarks": "0"})
+            if len(posts) >= count:
+                break
+        if posts:
+            return posts, host
+    return [], None
+
+
+
 def _scrape_note(handle, requested, posts, include_replies, meta=None):
     """One-line caliber note for scrape output: what was asked, what
     came back, and what the timeline actually contains. The fxembed
@@ -1787,6 +1927,14 @@ def cmd_scrape(args):
                 channel = "rsshub-twitter-user"
         except Exception as e:
             print(f"[xkit] rsshub failed: {str(e)[:160]}", file=sys.stderr)
+    if not posts:
+        try:
+            posts, nitter_host = scrape_nitter(h, args.count)
+            if posts:
+                channel = f"nitter:{nitter_host}"
+        except Exception as e:
+            print(f"[xkit] nitter fallback failed: {str(e)[:160]}",
+                  file=sys.stderr)
     if not posts:
         print(f"[xkit] scrape failed for @{h} on all channels")
         print(f"[xkit] channel=none elapsed={time.time()-t0:.1f}s")
@@ -1935,6 +2083,20 @@ def cmd_following(args):
     _cmd_follow(args, "following")
 
 
+def _batch_concurrency(args):
+    """Bounded batch concurrency: --concurrency wins, then
+    XKIT_BATCH_CONCURRENCY, default 4, clamped 1..12; unparseable
+    values fall back to 4. 1 = old sequential pacing (rollback)."""
+    raw = getattr(args, "concurrency", None)
+    if raw is None:
+        raw = os.environ.get("XKIT_BATCH_CONCURRENCY", "4")
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return 4
+    return max(1, min(12, n))
+
+
 def cmd_batch(args):
     t0 = time.time()
     if args.file == "-":
@@ -1955,21 +2117,38 @@ def cmd_batch(args):
         print("[xkit] batch: no links in input", file=sys.stderr)
         sys.exit(2)
     delay = max(0.0, min(10.0, args.delay))
-    ok = fail = 0
-    for i, ref in enumerate(refs):
-        if i and delay:
-            time.sleep(delay)
+    conc = _batch_concurrency(args)
+
+    def fetch(ref):
         handle, tid = parse_ref(ref)
-        print(f"--- batch {i + 1}/{len(refs)}: {_clean(ref)[:120]}")
         if not tid:
+            return None, None, None  # unparseable marker
+        try:
+            return _read_one(tid, handle)
+        except Exception as e:  # failure isolation: never stop the batch
+            return None, None, [f"unexpected: {str(e)[:160]}"]
+
+    if conc == 1:
+        results = []
+        for i, ref in enumerate(refs):
+            if i and delay:
+                time.sleep(delay)
+            results.append(fetch(ref))
+    else:
+        # Bounded concurrency (the cap is the pacing; --delay only
+        # applies to sequential mode). Results are collected and
+        # printed in input order, so output matches the sequential
+        # version byte for byte apart from elapsed.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=conc) as ex:
+            results = list(ex.map(fetch, refs))
+    ok = fail = 0
+    for i, (ref, (s, channel, errs)) in enumerate(zip(refs, results)):
+        print(f"--- batch {i + 1}/{len(refs)}: {_clean(ref)[:120]}")
+        if errs is None:
             print("[xkit] batch item failed: could not parse a tweet id")
             fail += 1
-            continue
-        try:
-            s, channel, errs = _read_one(tid, handle)
-        except Exception as e:  # failure isolation: never stop the batch
-            s, channel, errs = None, None, [f"unexpected: {str(e)[:160]}"]
-        if s is not None:
+        elif s is not None:
             print_status_full(s)
             print(f"[xkit] batch item ok channel={channel}")
             ok += 1
@@ -2518,13 +2697,28 @@ def cmd_search_users(args):
             "fxembed-profile": lambda: _search_users_fxembed(query)}
     merged, channels = {}, []
     deadline = t0 + 25
-    with ThreadPoolExecutor(max_workers=len(legs)) as ex:
+    # P0 fix (2026-12-30 bailian): the old `with ThreadPoolExecutor`
+    # block waited for every leg on exit (shutdown wait=True), so the
+    # early return below was fake -- a hanging Nitter leg held the
+    # command for its full budget. And as_completed(timeout=...) raises
+    # TimeoutError when no leg lands in time, crashing the command.
+    ex = ThreadPoolExecutor(max_workers=len(legs))
+    try:
         fut_leg = {ex.submit(fn): name for name, fn in legs.items()}
         pending = set(fut_leg)
         while pending:
             wait = max(0.1, deadline - time.time())
             done_any = False
-            for fut in as_completed(pending, timeout=wait):
+            # NOTE: iterate as_completed directly; list(...) would wait
+            # for every leg and re-create the fake early stop. The
+            # TimeoutError surfaces mid-iteration when budget expires,
+            # so wrap it in a generator that ends cleanly instead.
+            def _completed():
+                try:
+                    yield from as_completed(pending, timeout=wait)
+                except Exception:
+                    return
+            for fut in _completed():
                 done_any = True
                 pending.discard(fut)
                 name = fut_leg[fut]
@@ -2555,6 +2749,8 @@ def cmd_search_users(args):
                     break
             if not done_any or time.time() >= deadline:
                 break
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
     users = sorted(merged.values(),
                    key=lambda u: -u.get("_score", 0))[:count]
     if not users:
@@ -4145,6 +4341,97 @@ def search_you(query, count):
     return [], "fail"
 
 
+
+# ---------------- Parallel keyless leg (2026-12-30 bailian2) ----------------
+# Parallel's hosted Search MCP (https://search.parallel.ai/mcp) is
+# anonymous-free, no API key (docs.parallel.ai/integrations/mcp/
+# search-mcp). Measured 2026-12-30 via Tor: tools/call web_search
+# with a site:x.com query returned 10-11 x.com status URLs in ~1.5s
+# with publish_date + excerpts; direct from this VM timed out, so it
+# routes like the Tavily/You legs (Tor first, direct fallback).
+# session_id is a fresh random hex per process (free-tier rate-limit
+# correlation only). Queries sent are public search words only.
+# XKIT_PARALLEL=0 disables; XKIT_PARALLEL_API_KEY lifts limits.
+
+_PARALLEL_MCP_URL = "https://search.parallel.ai/mcp"
+_PARALLEL_SESSION = os.urandom(16).hex()
+
+
+def search_parallel(query, count):
+    """Parallel anonymous Search MCP leg. Returns (posts, status).
+
+    status: ok / empty / nostatus / 429 / fail / off. Never raises.
+    """
+    if os.environ.get("XKIT_PARALLEL", "1") == "0":
+        return [], "off"
+    payload = {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+               "params": {"name": "web_search",
+                          "arguments": {
+                              "objective": "Find X posts about: " + query,
+                              "search_queries": ["site:x.com " + query],
+                              "session_id": _PARALLEL_SESSION}}}
+    headers = ["Content-Type: application/json",
+               "Accept: application/json, text/event-stream"]
+    api_key = os.environ.get("XKIT_PARALLEL_API_KEY", "")
+    if api_key:
+        headers.append(f"Authorization: Bearer {api_key}")
+    limited = False
+    for attempt in range(3 if _tor_route(_ddg_tor_addr()) else 1):
+        code, body = _tor_curl_post(_PARALLEL_MCP_URL, payload, headers,
+                                    timeout=25)
+        if code == 429:
+            limited = True
+            continue
+        if code != 200:
+            print(f"[xkit] parallel: attempt {attempt + 1} http={code}",
+                  file=sys.stderr)
+            continue
+        text = ""
+        for line in body.splitlines():
+            chunk = line[5:].strip() if line.startswith("data:") else line.strip()
+            if not chunk.startswith("{"):
+                continue
+            try:
+                d = json.loads(chunk)
+            except Exception:
+                continue
+            for c in (d.get("result") or {}).get("content") or []:
+                if c.get("type") == "text":
+                    text += c.get("text", "")
+        if "rate limit" in text.lower():
+            limited = True
+            continue
+        try:
+            results = json.loads(text).get("results") or []
+        except Exception:
+            print("[xkit] parallel: unparseable result, leg skipped",
+                  file=sys.stderr)
+            return [], "fail"
+        posts = []
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            ex = r.get("excerpts") or []
+            snip = " ".join(str(x) for x in ex) if isinstance(ex, list) else str(ex)
+            post = _index_url_post(r.get("url", ""), r.get("title", ""),
+                                   snip[:600], r.get("publish_date", ""),
+                                   "parallel")
+            if post:
+                posts.append(post)
+            if len(posts) >= min(count * 2, 20):
+                break
+        if posts:
+            return posts, "ok"
+        return [], ("nostatus" if results else "empty")
+    if limited:
+        print("[xkit] parallel: rate limited, leg skipped", file=sys.stderr)
+        return [], "429"
+    print("[xkit] parallel: fetch failed, leg skipped", file=sys.stderr)
+    return [], "fail"
+
+
+
+
 # ---------------- Keenable leg (on by default) ----------------
 # Keenable's search API has a keyless endpoint (POST
 # https://api.keenable.ai/v1/search/public, rate-limited per egress IP,
@@ -4489,6 +4776,79 @@ def _post_ts(post):
     return None
 
 
+_SNOWFLAKE_EPOCH_MS = 1288834974657  # Twitter epoch 2010-11-04
+
+
+def _heat_ts(post, now):
+    """Post timestamp for heat tiering, with fallbacks.
+
+    _post_ts only parses 4 date shapes; several legs emit
+    date-only (YYYY-MM-DD), offset ISO, RFC2822, or no date at
+    all -- all parse to None, so fresh posts fell into the >72h
+    tier under old high-heat posts. The status id is a snowflake
+    carrying its own millisecond timestamp, so recover it from
+    id/url before loose date parsing.
+    XKIT_HEAT_TS_FALLBACK=0 restores _post_ts-only.
+    """
+    ts = _post_ts(post)
+    if ts is not None:
+        return ts
+    if os.environ.get("XKIT_HEAT_TS_FALLBACK", "1") == "0":
+        return None
+    sid = str(post.get("id") or "")
+    if not sid.isdigit():
+        m = TWEET_URL_RE.search(post.get("url") or "")
+        sid = m.group(2) if m else ""
+    if sid.isdigit():
+        ts = ((int(sid) >> 22) + _SNOWFLAKE_EPOCH_MS) / 1000.0
+        if _SNOWFLAKE_EPOCH_MS / 1000.0 <= ts <= now + 86400:
+            return ts
+    date = (post.get("date") or "").strip()
+    if date:
+        import datetime
+        import email.utils
+        try:
+            dt = datetime.datetime.fromisoformat(
+                date.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            pass
+        try:
+            dt = email.utils.parsedate_to_datetime(date)
+            if dt is not None:
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=datetime.timezone.utc)
+                return dt.timestamp()
+        except Exception:
+            pass
+    return None
+
+
+def _merge_key(post):
+    """Normalized dedupe key for the search merge.
+
+    The old key was the raw id: an int id and the same id as str
+    counted as two posts, a copy carrying only a url never
+    matched its id-bearing twin, and posts with neither id nor
+    url all collapsed onto one key and swallowed each other.
+    Key: str(id); else status id extracted from url; else the
+    url itself; else "" (unprovable duplicate -- caller keeps
+    all). XKIT_MERGE_DEDUP_NORM=0 restores the raw id key.
+    """
+    if os.environ.get("XKIT_MERGE_DEDUP_NORM", "1") == "0":
+        return post.get("id")
+    pid = str(post.get("id") or "")
+    if pid:
+        return pid
+    url = post.get("url") or ""
+    m = TWEET_URL_RE.search(url)
+    if m:
+        return m.group(2)
+    return url
+
+
 def _zh_heat_order(posts):
     """Order Chinese merges: last-72h tier first, likes desc within.
 
@@ -4499,7 +4859,7 @@ def _zh_heat_order(posts):
     now = time.time()
 
     def key(p):
-        ts = _post_ts(p)
+        ts = _heat_ts(p, now)
         tier = 0 if (ts is not None and now - ts <= 72 * 3600) else 1
         return (tier, -_likes_num(p))
 
@@ -4609,6 +4969,29 @@ def cmd_search(args):
     # status pages), deduped by status id, capped at 3*count+10 so
     # index extras surface.
     import threading
+    leg_errors = {}
+
+    def _guard(name, fn, done):
+        # Record the failure class: notes must distinguish a leg
+        # that raised (bug/config) from one that timed out or
+        # returned empty -- an unguarded raise killed the thread
+        # before done.set(), so it was mislabeled timeout.
+        try:
+            fn()
+        except Exception as e:
+            leg_errors[name] = type(e).__name__
+        finally:
+            done.set()
+
+    def _err_note(name, label):
+        if name in leg_errors and \
+                os.environ.get("XKIT_LEG_ERROR_LABELS", "1") != "0":
+            return f"{label}(error:{leg_errors[name]})"
+        return None
+
+    def _timeout_note(name, label):
+        return _err_note(name, label) or f"{label}(timeout)"
+
     sx = {}
     sx_done = threading.Event()
 
@@ -4661,6 +5044,13 @@ def cmd_search(args):
         yu["posts"], yu["status"] = search_you(args.query, args.count)
         yu_done.set()
 
+    pl = {}
+    pl_done = threading.Event()
+
+    def _pl_leg():
+        pl["posts"], pl["status"] = search_parallel(args.query, args.count)
+        pl_done.set()
+
     kn = {}
     kn_done = threading.Event()
     kn_on = _keenable_enabled()
@@ -4694,24 +5084,26 @@ def cmd_search(args):
             fx["posts"], fx["status"] = [], "fail"
         fx_done.set()
 
-    # Keenable (default on) and the opt-in AI/ML API leg only join
-    # the wait set when enabled.
-    index_events = [sx_done, ex_done, dd_done, sp_done, tv_done, yu_done]
+    # Keenable (default on), Parallel (default on) and the opt-in
+    # AI/ML API leg join the wait set when enabled.
+    index_events = [sx_done, ex_done, dd_done, sp_done, tv_done, yu_done,
+                    pl_done]
     if kn_on:
         index_events.append(kn_done)
-        threading.Thread(target=_kn_leg, daemon=True).start()
+        threading.Thread(target=_guard, args=('kn', _kn_leg, kn_done), daemon=True).start()
     if am_on:
         index_events.append(am_done)
-        threading.Thread(target=_am_leg, daemon=True).start()
+        threading.Thread(target=_guard, args=('am', _am_leg, am_done), daemon=True).start()
 
-    threading.Thread(target=_sx_leg, daemon=True).start()
-    threading.Thread(target=_nt_leg, daemon=True).start()
-    threading.Thread(target=_ex_leg, daemon=True).start()
-    threading.Thread(target=_dd_leg, daemon=True).start()
-    threading.Thread(target=_sp_leg, daemon=True).start()
-    threading.Thread(target=_tv_leg, daemon=True).start()
-    threading.Thread(target=_yu_leg, daemon=True).start()
-    threading.Thread(target=_fx_leg, daemon=True).start()
+    threading.Thread(target=_guard, args=('sx', _sx_leg, sx_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('nt', _nt_leg, nt_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('ex', _ex_leg, ex_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('dd', _dd_leg, dd_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('sp', _sp_leg, sp_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('tv', _tv_leg, tv_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('yu', _yu_leg, yu_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('pl', _pl_leg, pl_done), daemon=True).start()
+    threading.Thread(target=_guard, args=('fx', _fx_leg, fx_done), daemon=True).start()
     index_ready_at = None
     early_at = None
     while time.time() - t0 < 80:
@@ -4730,10 +5122,11 @@ def cmd_search(args):
         index_done = sum(e.is_set() for e in index_events)
         if index_done >= 3:
             ids = set()
-            for leg in (nt, sx, dd, sp, tv, yu, kn, am, ex, fx):
+            for leg in (nt, sx, dd, sp, tv, yu, pl, kn, am, ex, fx):
                 for p in leg.get("posts") or []:
-                    if p.get("id"):
-                        ids.add(p["id"])
+                    k = _merge_key(p)
+                    if k:
+                        ids.add(k)
             if _search_early_return(len(ids), args.count, index_done,
                                     time.time() - t0,
                                     nitter_done=nt_done.is_set()):
@@ -4745,6 +5138,8 @@ def cmd_search(args):
     if nt.get("posts") and nt.get("full"):
         buckets.append(nt["posts"])
         leg_notes.append(f"nitter({nt['host']},{nt['mode']})={len(nt['posts'])}")
+    elif _err_note("nt", "nitter"):
+        leg_notes.append(_err_note("nt", "nitter"))
     if kn.get("posts"):
         buckets.append(kn["posts"])
         leg_notes.append(f"{_leg_label('keenable', _ddg_tor_addr())}={len(kn['posts'])}")
@@ -4756,64 +5151,87 @@ def cmd_search(args):
         buckets.append(sx["posts"])
         lang = _SEARXNG_LANG[detect_lang(args.query)]
         leg_notes.append(f"searxng(lang={lang})={len(sx['posts'])}")
+    elif _err_note("sx", "searxng"):
+        leg_notes.append(_err_note("sx", "searxng"))
     if dd.get("posts"):
         buckets.append(dd["posts"])
         leg_notes.append(f"{_leg_label('ddg', _ddg_tor_addr())}={len(dd['posts'])}")
     elif dd.get("status") in ("202", "fail", "empty"):
         leg_notes.append(f"{_leg_label('ddg', _ddg_tor_addr())}({dd['status']})")
-    elif not dd_done.is_set():
-        leg_notes.append(f"{_leg_label('ddg', _ddg_tor_addr())}(timeout)")
+    elif ('dd' in leg_errors or not dd_done.is_set()):
+        leg_notes.append(_timeout_note('dd', _leg_label('ddg', _ddg_tor_addr())))
     if sp.get("posts"):
         buckets.append(sp["posts"])
         leg_notes.append(f"{_leg_label('startpage', _sp_tor_addr())}={len(sp['posts'])}")
     elif sp.get("status") in ("pow-fail", "fail", "empty"):
         leg_notes.append(f"{_leg_label('startpage', _sp_tor_addr())}({sp['status']})")
-    elif not sp_done.is_set():
-        leg_notes.append(f"{_leg_label('startpage', _sp_tor_addr())}(timeout)")
+    elif ('sp' in leg_errors or not sp_done.is_set()):
+        leg_notes.append(_timeout_note('sp', _leg_label('startpage', _sp_tor_addr())))
     if tv.get("posts"):
         buckets.append(tv["posts"])
         leg_notes.append(f"{_leg_label('tavily', _ddg_tor_addr())}={len(tv['posts'])}")
     elif tv.get("status") in ("403", "429", "empty-body", "nostatus",
                               "fail", "empty"):
         leg_notes.append(f"{_leg_label('tavily', _ddg_tor_addr())}({tv['status']})")
-    elif not tv_done.is_set():
-        leg_notes.append(f"{_leg_label('tavily', _ddg_tor_addr())}(timeout)")
+    elif ('tv' in leg_errors or not tv_done.is_set()):
+        leg_notes.append(_timeout_note('tv', _leg_label('tavily', _ddg_tor_addr())))
     if yu.get("posts"):
         buckets.append(yu["posts"])
         leg_notes.append(f"{_leg_label('you', _ddg_tor_addr())}={len(yu['posts'])}")
     elif yu.get("status") in ("429", "fail", "empty"):
         leg_notes.append(f"{_leg_label('you', _ddg_tor_addr())}({yu['status']})")
-    elif not yu_done.is_set():
-        leg_notes.append(f"{_leg_label('you', _ddg_tor_addr())}(timeout)")
+    elif ('yu' in leg_errors or not yu_done.is_set()):
+        leg_notes.append(_timeout_note('yu', _leg_label('you', _ddg_tor_addr())))
+    if pl.get("posts"):
+        buckets.append(pl["posts"])
+        leg_notes.append(f"{_leg_label('parallel', _ddg_tor_addr())}={len(pl['posts'])}")
+    elif pl.get("status") in ("429", "nostatus", "fail", "empty"):
+        leg_notes.append(f"{_leg_label('parallel', _ddg_tor_addr())}({pl['status']})")
+    elif ('pl' in leg_errors or not pl_done.is_set()):
+        leg_notes.append(_timeout_note('pl', _leg_label('parallel', _ddg_tor_addr())))
     if am.get("posts"):
         buckets.append(am["posts"])
         leg_notes.append(f"aimlapi={len(am['posts'])}")
     elif am.get("status") in ("401", "402", "429", "nostatus", "fail", "empty"):
         leg_notes.append(f"aimlapi({am['status']})")
-    elif am_on and not am_done.is_set():
-        leg_notes.append("aimlapi(timeout)")
+    elif am_on and ("am" in leg_errors or not am_done.is_set()):
+        leg_notes.append(_timeout_note("am", "aimlapi"))
     if ex.get("posts"):
         buckets.append(ex["posts"])
         leg_notes.append(f"exa={len(ex['posts'])}")
     elif ex.get("status") in ("429", "fail", "empty"):
         leg_notes.append(f"exa({ex['status']})")
-    elif not ex_done.is_set():
-        leg_notes.append("exa(timeout)")
+    elif "ex" in leg_errors or not ex_done.is_set():
+        leg_notes.append(_timeout_note("ex", "exa"))
     if fx.get("posts"):
         buckets.append(fx["posts"])
         leg_notes.append(f"fxsearch={len(fx['posts'])}")
+    elif _err_note("fx", "fxsearch"):
+        leg_notes.append(_err_note("fx", "fxsearch"))
     if nt.get("posts") and not nt.get("full"):
         buckets.append(nt["posts"])
         leg_notes.append(f"nitter({nt['host']},decomposed partial-match)={len(nt['posts'])}")
     if early_at is not None:
         leg_notes.append(f"early-return@{early_at:.0f}s")
     merged = []
-    seen_ids = set()
+    seen_ids = {}
+    norm_on = os.environ.get("XKIT_MERGE_DEDUP_NORM", "1") != "0"
     for bucket in buckets:
         for p in bucket:
-            if p["id"] in seen_ids:
+            pid = _merge_key(p)
+            cur = seen_ids.get(pid) if (pid or not norm_on) else None
+            if cur is not None:
+                # #17 dedup field merge (2026-12-30): a later bucket may
+                # carry text/stats/date the first copy lacks; fill gaps
+                # instead of dropping the richer duplicate whole.
+                for f in ("text", "date", "handle", "url"):
+                    if p.get(f) and not cur.get(f):
+                        cur[f] = p[f]
+                if p.get("stats") and not cur.get("stats"):
+                    cur["stats"] = p["stats"]
                 continue
-            seen_ids.add(p["id"])
+            if pid or not norm_on:
+                seen_ids[pid] = p
             merged.append(p)
     merged = merged[:args.count * 3 + 10]
     if merged:
@@ -5329,16 +5747,33 @@ def _run_probes(jobs, cap=None):
     SKIP rows, in display order. Probes run in parallel daemon
     threads; lines print in the original order, so output matches
     the serial version apart from the timings. A probe still
-    running after `cap` seconds (default 20, XKIT_STATUS_PROBE_CAP,
-    0 = no cap) is reported DOWN instead of waited on: one slow
+    running after `cap` seconds (default 40, XKIT_STATUS_PROBE_CAP,
+    0 = no cap) is reported SLOW instead of waited on: one slow
     channel or a flaky egress must not hold the whole matrix
-    hostage (serial status measured 97s on 2026-12-13)."""
+    hostage (serial status measured 97s on 2026-12-13).
+
+    2026-12-30 bailian: concurrency is bounded (XKIT_STATUS_PROBE_
+    CONCURRENCY, default 6). ~20 unbounded probes sharing one
+    egress/Tor crowded each other out and read as mass DOWN; and a
+    probe merely exceeding the cap is SLOW, not DOWN -- several
+    probes carry internal budgets above the cap (nitter 45-75s,
+    grok 30s), so cap-exceeded never proved the channel dead.
+    Cap aligned 20->40s with the concurrency bound: at cap 20 the
+    semaphore queue ate the budget and OK count fell (paired
+    2026-12-30: old OK 5/8, conc6+cap20 OK 2/6, conc6+cap45
+    OK 8 in 35s, SLOW 0)."""
     import threading
     if cap is None:
         try:
-            cap = float(os.environ.get("XKIT_STATUS_PROBE_CAP", "20"))
+            cap = float(os.environ.get("XKIT_STATUS_PROBE_CAP", "40"))
         except ValueError:
-            cap = 20.0
+            cap = 40.0
+    try:
+        conc = max(1, int(os.environ.get(
+            "XKIT_STATUS_PROBE_CONCURRENCY", "6")))
+    except ValueError:
+        conc = 6
+    sem = threading.Semaphore(conc)
     lines = [None] * len(jobs)
     threads = {}
     for i, (label, fn) in enumerate(jobs):
@@ -5347,7 +5782,8 @@ def _run_probes(jobs, cap=None):
             continue
 
         def work(i=i, label=label, fn=fn):
-            lines[i] = _run_probe(label, fn)
+            with sem:
+                lines[i] = _run_probe(label, fn)
 
         th = threading.Thread(target=work, daemon=True)
         th.start()
@@ -5360,8 +5796,9 @@ def _run_probes(jobs, cap=None):
         th.join(None if deadline is None
                 else max(0.0, deadline - time.time()))
         if lines[i] is None:
-            lines[i] = (f"DOWN {label:<28} probe cap {cap:g}s exceeded "
-                        f"(channel slow or egress flaky; not waited)  "
+            lines[i] = (f"SLOW {label:<28} probe cap {cap:g}s exceeded "
+                        f"(still running at cap; channel not proven "
+                        f"down, raise XKIT_STATUS_PROBE_CAP to wait)  "
                         f"({cap:.1f}s)")
     for line in lines:
         print(line)
@@ -5442,6 +5879,13 @@ def cmd_status(args):
         posts, st = search_you("bitcoin", 3)
         return bool(posts), f"{len(posts)} x.com results keyless via Tor" if posts else f"leg status={st}"
     probe("you-search", you_probe)
+    def parallel_probe():
+        if os.environ.get("XKIT_PARALLEL", "1") == "0":
+            return False, "disabled (XKIT_PARALLEL=0)"
+        posts, st = search_parallel("AI agents", 3)
+        return bool(posts), (f"{len(posts)} x.com results keyless via Tor"
+                             if posts else f"leg status={st}")
+    probe("parallel-search", parallel_probe)
     if _keenable_enabled():
         def keenable_probe():
             posts, st = search_keenable("AI agents", 3)
@@ -5524,7 +5968,7 @@ def _structured_data(command, text):
     if command=="status":
         probes=[]
         for ln in items:
-            m=re.match(r"(OK|DOWN|SKIP)\s+(\S+)\s*(.*)",ln)
+            m=re.match(r"(OK|DOWN|SLOW|SKIP)\s+(\S+)\s*(.*)",ln)
             if m: probes.append({"status":m.group(1),"channel":m.group(2),"detail":m.group(3).strip()})
         data["channels"]=probes
     elif command in ("trends","hot"):
@@ -5621,7 +6065,7 @@ def main():
     p = sub.add_parser("thread"); p.add_argument("url"); p.add_argument("--count", type=int, default=50); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_thread)
     p = sub.add_parser("media"); p.add_argument("target", help="post link/id, or @handle for recent media posts"); p.add_argument("--count", type=int, default=20); p.add_argument("--download", default=None, metavar="DIR"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_media)
     p = sub.add_parser("search-users"); p.add_argument("query"); p.add_argument("--count", type=int, default=10); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_search_users)
-    p = sub.add_parser("batch"); p.add_argument("file", help="file with one post link per line, or - for stdin"); p.add_argument("--delay", type=float, default=0.5); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_batch)
+    p = sub.add_parser("batch"); p.add_argument("file", help="file with one post link per line, or - for stdin"); p.add_argument("--delay", type=float, default=0.5); p.add_argument("--concurrency", type=int, default=None, help="max reads at once (default 4 or XKIT_BATCH_CONCURRENCY, clamp 1..12; 1 = sequential with --delay)"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_batch)
     args = ap.parse_args()
     _validate_positive("count", getattr(args, "count", None))
     _validate_positive("pages", getattr(args, "pages", None))

@@ -83,7 +83,7 @@ test("QA M3/L2：watch 串行通道口径、开关只禁索引腿", () => {
   assert.match(w, /不发 Tavily\/You\/Exa/);
   assert.doesNotMatch(w, /并行发往|warnings 会明示/);
   const d = byName.xkit_search.description;
-  assert.match(d, /开关只禁 DDG\/Startpage\/Tavily\/You\/Keenable/);
+  assert.match(d, /开关只禁 DDG\/Startpage\/Tavily\/You\/Parallel\/Keenable/);
   assert.match(d, /Nitter、FxEmbed 搜索腿与 Exa 不受开关管/);
 });
 
