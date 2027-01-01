@@ -80,3 +80,12 @@ curl 调用走 PATH（Windows 自带 curl.exe 在 System32，受控 PATH
     时间戳回退/腿错误标签、截断重试、search-users 早停修复。
     隐私说明已加 Parallel。_fetch_via_proxy 带 _curl_ssl_args
     补丁（Windows Schannel）。
+
+12. 同步上游 2a98135..c60a2ec（2027-01-01，v3.2.0–v3.5.0）：
+    搜索合并硬化（去重字段补齐/消毒、热度时间合理性门、千分位
+    计数、FxEmbed 搜索单条隔离）、hot 热榜多源回退（60s 镜像
+    60s.crystelf.top→newsnow→60s 源站 60s.viki.moe，只发平台
+    id，XKIT_HOT_MULTISOURCE=0 回单源）、Weir 402/429 状态标注、
+    搜索腿信封归一+空白输入门、Nitter 腿状态隔离（busy 标注）、
+    慢腿 timeout 标注、search count 钳 100。工具说明 hot 数据源
+    已同步。
