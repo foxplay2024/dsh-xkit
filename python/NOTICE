@@ -89,3 +89,13 @@ curl 调用走 PATH（Windows 自带 curl.exe 在 System32，受控 PATH
     搜索腿信封归一+空白输入门、Nitter 腿状态隔离（busy 标注）、
     慢腿 timeout 标注、search count 钳 100。工具说明 hot 数据源
     已同步。
+
+13. 同步上游 c60a2ec..4d332e9（2027-01-02，v3.6.0）：入口守卫
+    （坏 count/pages/topics 在发请求/写状态前拒绝、帖子链接锚定
+    host 校验、handle 归一、watch 去重、batch --delay 守卫）、
+    hot 扩 15 平台（澎湃/财联社/华尔街见闻/少数派/IT之家/V2EX/
+    Hacker News/Product Hunt/掘金，newsnow 单源）+ --keyword
+    筛选/--new-only/快照排名涨跌、新增 cn 热度桥命令（热榜话题
+    逐个搜 X、多平台选题池）、status 新增 hot 三源探针、权限与
+    网络访问声明。上游 README 赞助块未带入。插件新增 xkit_cn
+    工具，xkit_hot 同步 15 平台与 keywords/newOnly 参数。

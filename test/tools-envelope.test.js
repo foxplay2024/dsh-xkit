@@ -7,9 +7,9 @@ import { normalizeConfig } from "../lib/config.js";
 const tool = (name) => TOOLS.find((t) => t.name === name);
 const ctx = { config: normalizeConfig({}).config, downloadsDir: "/data/downloads" };
 
-test("14 个工具齐全且命名唯一", () => {
-  assert.equal(TOOLS.length, 14);
-  assert.equal(new Set(TOOLS.map((t) => t.name)).size, 14);
+test("15 个工具齐全且命名唯一", () => {
+  assert.equal(TOOLS.length, 15);
+  assert.equal(new Set(TOOLS.map((t) => t.name)).size, 15);
 });
 
 test("链接形态解析：id/标准链/追踪参数过，短链与假链报 bad_input", () => {

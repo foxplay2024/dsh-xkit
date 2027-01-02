@@ -11,7 +11,7 @@ const NON_SEARCH = [
   "xkit_follow_list", "xkit_thread", "xkit_batch", "xkit_media",
   "xkit_trends", "xkit_hot",
 ];
-const SEARCH = ["xkit_search", "xkit_search_users", "xkit_watch"];
+const SEARCH = ["xkit_search", "xkit_search_users", "xkit_watch", "xkit_cn"];
 
 test("非搜索工具说明写清通道边界、不套搜索警告", () => {
   for (const name of NON_SEARCH) {

@@ -18,7 +18,7 @@ for (const file of jsFiles) {
 ok(`node --check ${jsFiles.length} 个文件`);
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-if (pkg.name !== "dsh-xkit" || pkg.version !== "0.3.8" || pkg.type !== "module") fail("package.json name/version/type 不对");
+if (pkg.name !== "dsh-xkit" || pkg.version !== "0.3.9" || pkg.type !== "module") fail("package.json name/version/type 不对");
 if (pkg.engines?.dsh !== ">=0.2.2-rc.5 <0.4.0-0") fail("engines.dsh 兼容范围不对（须覆盖 0.2.2-rc.5 与 0.3.0-rc.4）");
 if (pkg.peerDependencies?.["@deepseek-ai/dsh-tools"] !== ">=0.2.2-rc.5 <0.4.0-0") fail("peer dsh-tools 兼容范围不对");
 if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("dsh.bundle.patch 缺失");
@@ -55,7 +55,7 @@ if (!notice.includes("muse-xkit v3.0.1")) fail("NOTICE 上游版本不是 v3.0.1
 ok("python 打包与补丁");
 
 const { TOOLS } = await import(join(root, "lib/tools.js"));
-if (TOOLS.length !== 14) fail(`工具数 ${TOOLS.length} != 14`);
+if (TOOLS.length !== 15) fail(`工具数 ${TOOLS.length} != 15`);
 const { ENVELOPE_SCHEMA } = await import(join(root, "lib/envelope.js"));
 const schemaText = JSON.stringify(ENVELOPE_SCHEMA);
 if (/"required":\s*\[/.test(schemaText)) fail("output schema 用了裸 JSON Schema 的 required 数组（DSL 要 per-property required:true）");

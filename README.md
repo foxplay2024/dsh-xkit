@@ -32,13 +32,13 @@ DSH 插件：免登录读 X（Twitter）——帖子、评论、账号动态、�
 
 ## 安装
 
-在 DSH 插件管理里选本地 `dsh-xkit-0.3.8.tgz`，或命令行：
+在 DSH 插件管理里选本地 `dsh-xkit-0.3.9.tgz`，或命令行：
 
 ```sh
-dsh plugin --profile <profile名> add ./dsh-xkit-0.3.8.tgz
+dsh plugin --profile <profile名> add ./dsh-xkit-0.3.9.tgz
 ```
 
-装好重启 DSH，工具列表里会出现 14 个 `xkit_*` 工具。
+装好重启 DSH，工具列表里会出现 15 个 `xkit_*` 工具。
 **不需要预先装 uv 或 Python**，见下一节。
 
 ## 首次调用自动装 uv（国内/国外自动选源）
@@ -81,7 +81,8 @@ dsh plugin --profile <profile名> add ./dsh-xkit-0.3.8.tgz
 | `xkit_search` / `xkit_search_users` | 搜帖子 / 搜账号 |
 | `xkit_batch` | 批量读帖（链接数组） |
 | `xkit_media` | 帖子/账号的图片视频链接（下载需配置开启） |
-| `xkit_trends` / `xkit_hot` / `xkit_watch` | X 趋势 / 中文热榜 / 关键词涨速 |
+| `xkit_trends` / `xkit_hot` / `xkit_watch` | X 趋势 / 中文热榜（15 平台）/ 关键词涨速 |
+| `xkit_cn` | 热榜话题逐个搜 X / 多平台选题池 |
 
 返回统一信封 `{ok, command, channel, elapsedMs, truncated, data, text,
 warnings, error}`（0.3.0 起底层全命令 `--json`：scrape/search 的
@@ -148,7 +149,7 @@ DSH 设置页左侧导航有「𝕏 dsh-xkit」栏目（0.2.0 起）：
   零网络请求，**IP 不落盘、不进日志**。不想发这个请求，把
   `downloadRegion` 设成 `cn` 或 `global`（永不请求）。
 - **搜索词外发**：只有搜索类工具 `xkit_search` / `xkit_search_users` /
-  `xkit_watch` 会把搜索词并行发往 Nitter 公开实例、DuckDuckGo、
+  `xkit_watch` / `xkit_cn` 会把搜索词并行发往 Nitter 公开实例、DuckDuckGo、
   Startpage、Tavily、You.com、Exa（及你配置的本地 SearXNG）。
   索引类通道非实时。无 Tor 时部分通道直连，出口 IP 会暴露给上述
   服务，返回 warnings 会明示；关设置页「允许直连搜索」开关

@@ -18,12 +18,12 @@ const sampleArgs = {
   xkit_user: { handle: "@jack" },
   xkit_follow_list: { handle: "@jack", kind: "followers" },
   xkit_thread: { url: "1234567890" }, xkit_batch: { urls: ["1234567890"] },
-  xkit_media: { target: "@jack" }, xkit_trends: {}, xkit_hot: {},
+  xkit_media: { target: "@jack" }, xkit_trends: {}, xkit_hot: {}, xkit_cn: {},
   xkit_watch: { keywords: ["AI"] },
 };
 
-test("14 工具全 jsonMode 且 argv 带 --json（在 -- 分隔符之前）", () => {
-  assert.equal(TOOLS.length, 14);
+test("15 工具全 jsonMode 且 argv 带 --json（在 -- 分隔符之前）", () => {
+  assert.equal(TOOLS.length, 15);
   for (const tool of TOOLS) {
     assert.equal(tool.jsonMode, true, tool.name);
     const { argv } = tool.build(sampleArgs[tool.name], ctx);
